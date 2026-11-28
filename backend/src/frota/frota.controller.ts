@@ -6,6 +6,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import type { Response } from 'express';
 import { RequireModule } from '../auth/require-module.decorator';
+import { relatorioAbastecimentosCsv } from './relatorio-abastecimentos';
 import { ModuloSistema } from '../orgaos/enums/modulos.enum';
 import { JwtPayload, UserType } from '../auth/auth.service';
 import { Usuario } from '../usuarios/entities/usuario.entity';
@@ -277,6 +278,23 @@ export class FrotaController {
   }
 
   // ========== RELATÓRIO SIGA (CSV) ==========
+
+  /** Relatório mensal linha a linha: pedido × liberado × abastecido. `formato=csv` baixa a planilha. */
+  @Get('relatorio/abastecimentos')
+  async relatorioAbastecimentos(
+    @Req() req: { user: JwtPayload },
+    @Res() res: Response,
+    @Query('mes') mes?: string,
+    @Query('formato') formato?: string,
+  ) {
+    const orgaoId = this.getOrgaoId(req.user);
+    const rel = await this.frotaService.relatorioAbastecimentos(orgaoId, mes);
+    const orgao = await this.frotaService.nomeDoOrgao(orgaoId);
+    if (formato !== 'csv') return res.json({ ...rel, orgao_nome: orgao });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="abastecimentos_${rel.mes}.csv"`);
+    res.send(relatorioAbastecimentosCsv(rel, orgao));
+  }
 
   @Get('relatorio/siga')
   async gerarRelatorioSiga(

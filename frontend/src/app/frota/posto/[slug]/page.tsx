@@ -14,6 +14,7 @@ const QrScannerModal = dynamic(
 )
 import { QrScannerErrorBoundary } from '../QrScannerErrorBoundary'
 import { toast } from "sonner"
+import { abrirRelatorioAbastecimentos, baixarArquivo, mesAtualBrasil, litrosBR, type RelatorioAbastecimentos } from '@/lib/frota/relatorio-abastecimentos'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -38,18 +39,9 @@ const TOKEN_KEY = 'frota_posto_token'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const TZ_BRASIL = 'America/Sao_Paulo'
 const fmt = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v || 0)
 const fmtLitros = (v: number, dec = 3) =>
   `${Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: dec, maximumFractionDigits: dec })} L`
-const fmtData = (d: string) => {
-  if (!d) return '—'
-  const dt = new Date(d)
-  return dt.toLocaleString('pt-BR', {
-    day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
-    timeZone: TZ_BRASIL,
-  }).replace(',', ' · ')
-}
 const initials = (n: string) => n.split(' ').filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('')
 
 // ─── Componente Principal ──────────────────────────────────────────────────────
@@ -135,7 +127,7 @@ export default function PostoPage() {
   const carregarDashboard = useCallback(async () => {
     setLoading(true)
     try {
-      const res = await authFetch(`/api/frota-pub/posto/dashboard?mes=${new Date().toISOString().slice(0, 7)}`)
+      const res = await authFetch(`/api/frota-pub/posto/dashboard?mes=${mesAtualBrasil()}`)
       if (res.status === 401) { clearToken(); return }
       if (res.ok) setDashboard(await res.json())
     } finally {
@@ -146,6 +138,30 @@ export default function PostoPage() {
   useEffect(() => {
     if (tela === 'painel') carregarDashboard()
   }, [tela, carregarDashboard])
+
+  // Histórico: relatório do mês escolhido, linha a linha (autorizado × abastecido), para conferir a fatura
+  const [mesRelatorio, setMesRelatorio] = useState(mesAtualBrasil())
+  const [relatorio, setRelatorio] = useState<RelatorioAbastecimentos | null>(null)
+  const [carregandoRelatorio, setCarregandoRelatorio] = useState(false)
+  const carregarRelatorio = useCallback(async () => {
+    setCarregandoRelatorio(true)
+    try {
+      const res = await authFetch(`/api/frota-pub/posto/relatorio/abastecimentos?mes=${mesRelatorio}`)
+      if (res.status === 401) { clearToken(); return }
+      if (res.ok) setRelatorio(await res.json())
+    } finally { setCarregandoRelatorio(false) }
+  }, [authFetch, clearToken, mesRelatorio])
+  useEffect(() => {
+    if (tela === 'painel' && tab === 'historico') carregarRelatorio()
+  }, [tela, tab, carregarRelatorio])
+  const baixarPlanilha = async () => {
+    const res = await authFetch(`/api/frota-pub/posto/relatorio/abastecimentos?mes=${mesRelatorio}&formato=csv`)
+    if (!res.ok) { toast.error('Não foi possível gerar a planilha.'); return }
+    baixarArquivo(await res.blob(), `abastecimentos_${mesRelatorio}.csv`)
+  }
+  const imprimirRelatorio = () => {
+    if (relatorio && !abrirRelatorioAbastecimentos(relatorio, true)) toast.error('O navegador bloqueou a janela do relatório.')
+  }
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault()
@@ -342,7 +358,6 @@ export default function PostoPage() {
 
   // ─── Painel PWA ─────────────────────────────────────────────────────────────
 
-  const requisicoesAbastecidas = (dashboard?.requisicoes || []).filter(r => r.status === 'ABASTECIDO')
 
   const tabRegistrar = (
     <div className="pb-24 px-4 pt-4 space-y-4">
@@ -444,32 +459,49 @@ export default function PostoPage() {
 
   const tabHistorico = (
     <div className="pb-24 px-4 pt-4 space-y-3">
-      <h2 className="text-base font-bold text-white">Histórico de Abastecimentos</h2>
-      {loading ? (
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-base font-bold text-white">Abastecimentos do mês</h2>
+        <input type="month" aria-label="Mês" value={mesRelatorio} max={mesAtualBrasil()} onChange={e => e.target.value && setMesRelatorio(e.target.value)}
+          className="bg-slate-800 border border-slate-700 text-white rounded-lg px-2 py-1.5 text-sm" />
+      </div>
+      {carregandoRelatorio && !relatorio ? (
         <div className="flex justify-center py-12">
           <Loader2 className="w-8 h-8 animate-spin text-orange-400" />
         </div>
-      ) : requisicoesAbastecidas.length === 0 ? (
+      ) : !relatorio || relatorio.linhas.length === 0 ? (
         <div className="text-center py-12 text-slate-400">
           <ClipboardList className="w-12 h-12 mx-auto mb-3 opacity-30" />
-          <p>Nenhum abastecimento registrado este mês</p>
+          <p>Nenhum abastecimento registrado neste mês</p>
         </div>
       ) : (
-        <div className="space-y-2">
-          {requisicoesAbastecidas.slice(0, 20).map(r => (
-            <div key={r.id} className="bg-slate-800 rounded-xl p-4 flex items-center justify-between">
-              <div>
-                <p className="font-mono font-bold text-blue-400">{r.codigo}</p>
-                <p className="text-slate-300 text-sm">{r.solicitante_nome} · {r.veiculo_placa}</p>
-                <p className="text-slate-500 text-xs">{fmtData(r.data_abastecimento || r.data_requisicao)}</p>
+        <>
+          <div className="bg-slate-800 rounded-xl p-4 grid grid-cols-3 gap-2 text-center">
+            <div><p className="text-slate-400 text-xs">Abastecimentos</p><p className="text-white font-bold">{relatorio.totais.abastecimentos}</p></div>
+            <div><p className="text-slate-400 text-xs">Litros</p><p className="text-orange-400 font-bold">{litrosBR(relatorio.totais.abastecido)}</p></div>
+            <div><p className="text-slate-400 text-xs">A faturar</p><p className="text-green-400 font-bold">{fmt(relatorio.totais.valor)}</p></div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button onClick={imprimirRelatorio} className="bg-slate-700 hover:bg-slate-600 text-white text-sm font-semibold py-2.5 rounded-xl">Imprimir / PDF</button>
+            <button onClick={baixarPlanilha} className="bg-slate-700 hover:bg-slate-600 text-white text-sm font-semibold py-2.5 rounded-xl">Baixar planilha</button>
+          </div>
+          <div className="space-y-2">
+            {[...relatorio.linhas].reverse().map(l => (
+              <div key={l.codigo} className="bg-slate-800 rounded-xl p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-mono font-bold text-blue-400">{l.codigo}</p>
+                  <p className="text-slate-300 text-sm truncate">{l.solicitante} · {l.placa}</p>
+                  <p className="text-slate-500 text-xs">{l.data ? l.data.split('-').reverse().slice(0, 2).join('/') : ''}{l.hora ? ` · ${l.hora}` : ''}{l.atendente ? ` · ${l.atendente}` : ''}</p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="font-bold text-orange-400">{litrosBR(l.abastecido)} L</p>
+                  {/* autorizado × abastecido: quando o tanque recebeu menos do que foi liberado */}
+                  {l.diferenca > 0.0005 && <p className="text-slate-400 text-xs">de {litrosBR(l.liberado)} L liberados</p>}
+                  <p className="text-green-400 text-sm">{fmt(l.valor)}</p>
+                </div>
               </div>
-              <div className="text-right">
-                <p className="font-bold text-orange-400">{fmtLitros(r.quantidade_abastecida || 0)}</p>
-                <p className="text-green-400 text-sm">{fmt(r.valor_total || 0)}</p>
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        </>
       )}
     </div>
   )

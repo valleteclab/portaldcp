@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { API_URL, authFetch } from '@/lib/api'
 import { toast } from "sonner"
+import { abrirRelatorioAbastecimentos, baixarArquivo, type RelatorioAbastecimentos } from '@/lib/frota/relatorio-abastecimentos'
 import { confirmarAcao } from "@/components/DialogoGlobal"
 
 interface Veiculo { id: string; placa: string; modelo: string; marca: string; tipo_combustivel: string; chassi?: string; renavam?: string; ativo?: boolean }
@@ -168,6 +169,21 @@ export default function RequisicoesPage() {
     return Math.max(0, qtdContratada - qtdConsumida)
   }
 
+  // Relatório do mês (pedido × liberado × abastecido): folha para imprimir/PDF ou planilha
+  const [gerandoRelatorio, setGerandoRelatorio] = useState(false)
+  const relatorioDoMes = async (formato: 'imprimir' | 'csv') => {
+    setGerandoRelatorio(true)
+    // A janela abre já no clique: depois da espera da rede o navegador a bloquearia como pop-up.
+    const janela = formato === 'imprimir' ? window.open('', '_blank') : null
+    try {
+      const res = await authFetch(`${API_URL}/api/frota/relatorio/abastecimentos?mes=${mes}${formato === 'csv' ? '&formato=csv' : ''}`)
+      if (!res.ok) { janela?.close(); toast.error('Não foi possível gerar o relatório.'); return }
+      if (formato === 'csv') { baixarArquivo(await res.blob(), `abastecimentos_${mes}.csv`); return }
+      const rel: RelatorioAbastecimentos = await res.json()
+      if (!abrirRelatorioAbastecimentos(rel, false, janela)) toast.error('O navegador bloqueou a janela do relatório. Permita pop-ups para este site.')
+    } catch { janela?.close(); toast.error('Não foi possível gerar o relatório.') } finally { setGerandoRelatorio(false) }
+  }
+
   const litrosPedidos = (r: Requisicao) => Number(r.quantidade_solicitada ?? r.quantidade_autorizada) || 0
   const abrirAutorizar = (req: Requisicao) => { setReqAutorizar(req); setLitrosLiberar(String(litrosPedidos(req))) }
   const litrosLiberarNum = Number(String(litrosLiberar).replace(',', '.'))
@@ -246,7 +262,13 @@ export default function RequisicoesPage() {
         <h1 className="text-xl font-bold flex items-center gap-2">
           <ClipboardList className="w-5 h-5 text-blue-600" />Requisições de Abastecimento
         </h1>
-        <Button onClick={abrirModal}><Plus className="w-4 h-4 mr-2" />Nova Requisição</Button>
+        <div className="flex gap-2 flex-wrap">
+          <Button variant="outline" onClick={() => relatorioDoMes('imprimir')} disabled={gerandoRelatorio} title="Pedido, liberado e abastecido de cada requisição do mês selecionado">
+            {gerandoRelatorio ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <ClipboardList className="w-4 h-4 mr-2" />}Relatório do mês
+          </Button>
+          <Button variant="outline" onClick={() => relatorioDoMes('csv')} disabled={gerandoRelatorio}>Planilha</Button>
+          <Button onClick={abrirModal}><Plus className="w-4 h-4 mr-2" />Nova Requisição</Button>
+        </div>
       </div>
 
       {/* Filtros */}

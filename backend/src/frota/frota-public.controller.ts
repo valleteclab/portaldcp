@@ -9,6 +9,7 @@ import { FrotaAuthService, FrotaJwtPayload } from './frota-auth.service';
 import { FrotaService } from './frota.service';
 import { AcaoFrotaLog } from './entities/frota-acesso-log.entity';
 import { dadosDoPedidoDoSolicitante } from './frota.utils';
+import { relatorioAbastecimentosCsv } from './relatorio-abastecimentos';
 
 function getIp(req: Request): string {
   return (req.headers['x-forwarded-for'] as string || req.ip || 'unknown').split(',')[0].trim().slice(0, 50);
@@ -237,6 +238,23 @@ export class FrotaPublicController {
   async postoDashboard(@Headers('authorization') auth: string, @Query('mes') mes?: string) {
     const { payload, contratoId } = await this.posto(auth);
     return this.frotaService.obterDashboardPosto(payload.orgaoId, mes, { contratoId });
+  }
+
+  /** Relatório do mês para o posto conferir a fatura: só o que ele abasteceu. `formato=csv` baixa a planilha. */
+  @Get('posto/relatorio/abastecimentos')
+  async postoRelatorioAbastecimentos(
+    @Headers('authorization') auth: string,
+    @Res() res: Response,
+    @Query('mes') mes?: string,
+    @Query('formato') formato?: string,
+  ) {
+    const { payload, contratoId } = await this.posto(auth);
+    const rel = await this.frotaService.relatorioAbastecimentos(payload.orgaoId, mes, { contratoId });
+    const orgao = await this.frotaService.nomeDoOrgao(payload.orgaoId);
+    if (formato !== 'csv') return res.json({ ...rel, orgao_nome: orgao, posto_nome: payload.nome });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="abastecimentos_${rel.mes}.csv"`);
+    res.send(relatorioAbastecimentosCsv(rel, `${orgao} — ${payload.nome}`));
   }
 
   @Get('posto/relatorio/siga')

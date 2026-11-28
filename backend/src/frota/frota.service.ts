@@ -12,6 +12,7 @@ import { UnidadeMedidaContrato } from '../almoxarifado/entities/item-contrato.en
 import { fimDoMesBrasil, mesAtualBrasil, intervaloDoMes, hojeBrasil, litrosValidos, litrosLiberados, CAMPOS_EDITAVEIS_REQUISICAO } from './frota.utils';
 import { FrotaCredencial } from './entities/frota-credencial.entity';
 import { FrotaNotificacaoService } from './frota-notificacao.service';
+import { montarRelatorioAbastecimentos, RelatorioAbastecimentos } from './relatorio-abastecimentos';
 
 @Injectable()
 export class FrotaService {
@@ -943,6 +944,27 @@ export class FrotaService {
   // ============================================================
   // RELATÓRIO SIGA (dados para exportação)
   // ============================================================
+
+  /** Nome do órgão para o cabeçalho dos relatórios. */
+  async nomeDoOrgao(orgaoId: string): Promise<string> {
+    const [o] = await this.dataSource.query(`SELECT nome FROM orgaos WHERE id = $1`, [orgaoId]);
+    return o?.nome || '';
+  }
+
+  /**
+   * Relatório mensal de abastecimentos (pedido × liberado × abastecido), pelo mês
+   * do pedido — o mesmo critério do painel e do arquivo do SIGA, para os totais
+   * baterem. `paraOPosto`: só o que já abasteceu, e do contrato dele.
+   */
+  async relatorioAbastecimentos(orgaoId: string, mes?: string, paraOPosto?: { contratoId: string | null }): Promise<RelatorioAbastecimentos> {
+    const mesRef = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(mes || '')) ? String(mes) : mesAtualBrasil();
+    const { inicio, fim } = intervaloDoMes(mesRef);
+    const where: any = { orgao_id: orgaoId, data_requisicao: Between(inicio, fim) };
+    if (paraOPosto) where.status = StatusRequisicaoFrota.ABASTECIDO;
+    let lista = await this.requisicaoRepository.find({ where });
+    if (paraOPosto?.contratoId) lista = lista.filter((r) => !r.contrato_id || r.contrato_id === paraOPosto.contratoId);
+    return montarRelatorioAbastecimentos(mesRef, lista as any, !!paraOPosto);
+  }
 
   async gerarDadosRelatorioSiga(orgaoId: string, mes: string) {
     const { inicio: dataInicio, fim: dataFim } = intervaloDoMes(mes);
