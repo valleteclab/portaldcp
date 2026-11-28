@@ -191,6 +191,42 @@ describe('Frota: liberação parcial e brechas de burla', () => {
     });
   });
 
+  describe('relatório do mês', () => {
+    it('gestor: pedido × liberado × abastecido de cada requisição, com totais', async () => {
+      const r = await api().get('/api/frota/relatorio/abastecimentos').set(org());
+      expect(r.status).toBe(200);
+      const parcial = r.body.linhas.find((l: any) => l.pedido === 40 && l.situacao === 'ABASTECIDO');
+      expect(parcial).toMatchObject({ pedido: 40, liberado: 30, abastecido: 25, diferenca: 5, preco_litro: 6, valor: 150, solicitante: 'Marcos Motorista', placa: 'AAA1A11', km: 1000 });
+      expect(r.body.totais).toMatchObject({ abastecimentos: 2, pedido: 55, liberado: 45, abastecido: 40, diferenca: 5, valor: 240 });
+      expect(r.body.por_solicitante).toEqual([{ nome: 'Marcos Motorista', abastecimentos: 2, pedido: 55, liberado: 45, abastecido: 40, valor: 240 }]);
+      expect(r.body.orgao_nome).toBe('Prefeitura Combustível');
+    });
+
+    it('gestor: planilha com as três colunas de litros', async () => {
+      const r = await api().get('/api/frota/relatorio/abastecimentos?formato=csv').set(org());
+      expect(r.status).toBe(200);
+      expect(r.headers['content-type']).toContain('text/csv');
+      expect(r.text).toContain('Pedido (L);Liberado (L);Abastecido (L);Diferença (L)');
+      expect(r.text).toContain('40,000;30,000;25,000;5,000;6,0000;150,00');
+    });
+
+    it('posto: só o que ele abasteceu, sem código nem token; o outro posto vê vazio', async () => {
+      const novo = await pedir({ quantidade_autorizada: 5 });
+      const aberta = (await autorizar(novo.body.id)).body; // autorizada e ainda não usada
+      const p1 = await api().get('/api/frota-pub/posto/relatorio/abastecimentos').set(bearer(posto1.token));
+      const p2 = await api().get('/api/frota-pub/posto/relatorio/abastecimentos').set(bearer(posto2.token));
+      expect(p1.status).toBe(200);
+      expect(p1.body.linhas.map((l: any) => l.situacao)).toEqual(['ABASTECIDO', 'ABASTECIDO']);
+      expect(p1.body.totais).toMatchObject({ abastecimentos: 2, aguardando: 0, abastecido: 40, valor: 240 });
+      const texto = JSON.stringify(p1.body);
+      expect([texto.includes(aberta.codigo_posto), texto.includes(aberta.token_acesso), texto.includes(aberta.codigo)]).toEqual([false, false, false]);
+      expect(p2.body.linhas).toEqual([]);
+      const semToken = await api().get('/api/frota-pub/posto/relatorio/abastecimentos');
+      expect(semToken.status).toBe(401);
+      await api().put(`/api/frota/requisicoes/${novo.body.id}/cancelar`).set(org());
+    });
+  });
+
   describe('gestor', () => {
     it('editar um pedido pendente não muda status, litros abastecidos, valor nem órgão', async () => {
       const p = await api().post('/api/frota/requisicoes').set(org()).send({ solicitante_nome: 'Servidor', veiculo_placa: 'AAA1A11', tipo_combustivel: 'DIESEL', quantidade_autorizada: 12, finalidade: 'Vistoria' });
