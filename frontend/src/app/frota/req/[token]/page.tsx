@@ -55,6 +55,8 @@ function fmtDataHora(d: string) {
 
 function fmtData(d: string) {
   if (!d) return '-'
+  // Data sem hora não passa por fuso (senão sai o dia anterior)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(d)) return d.split('-').reverse().join('/')
   return new Date(d).toLocaleDateString('pt-BR', { timeZone: TZ_BRASIL })
 }
 
@@ -332,7 +334,7 @@ export default function ReqTokenPage() {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
                 <Field label="Autorizado por" value={requisicao.autorizado_por || '-'} />
                 <Field label="Data de autorização" value={fmtDataHora(requisicao.data_autorizacao)} />
-                <Field label="Data da solicitação" value={fmtDataHora(requisicao.data_requisicao)} />
+                <Field label="Data da solicitação" value={fmtData(requisicao.data_requisicao)} />
               </div>
             </div>
 

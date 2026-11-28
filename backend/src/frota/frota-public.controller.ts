@@ -1,6 +1,6 @@
 import {
   Controller, Get, Post, Put, Body, Param, Headers, Req, Res, Query,
-  UnauthorizedException, BadRequestException,
+  UnauthorizedException, BadRequestException, NotFoundException,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
@@ -8,6 +8,8 @@ import { Public } from '../auth/public.decorator';
 import { FrotaAuthService, FrotaJwtPayload } from './frota-auth.service';
 import { FrotaService } from './frota.service';
 import { AcaoFrotaLog } from './entities/frota-acesso-log.entity';
+import { dadosDoPedidoDoSolicitante } from './frota.utils';
+import { relatorioAbastecimentosCsv } from './relatorio-abastecimentos';
 
 function getIp(req: Request): string {
   return (req.headers['x-forwarded-for'] as string || req.ip || 'unknown').split(',')[0].trim().slice(0, 50);
@@ -29,6 +31,17 @@ function getVereadorPayload(token: string, frotaAuth: FrotaAuthService): FrotaJw
   return payload;
 }
 
+/** O que o posto informa ao confirmar: litros, km, atendente e observação — nada além. */
+function dadosDaConfirmacao(body: any, nomePosto: string) {
+  const km = Number(body?.km_hodometro);
+  return {
+    quantidade_abastecida: Number(body?.quantidade_abastecida),
+    km_hodometro: Number.isFinite(km) && km > 0 ? km : undefined,
+    atendente_nome: (typeof body?.atendente_nome === 'string' && body.atendente_nome.trim().slice(0, 120)) || nomePosto,
+    observacoes: typeof body?.observacoes === 'string' ? body.observacoes.slice(0, 500) : undefined,
+  };
+}
+
 function bearerToken(authHeader: string): string {
   if (!authHeader) throw new UnauthorizedException('Token necessário');
   return authHeader.replace('Bearer ', '').trim();
@@ -41,6 +54,20 @@ export class FrotaPublicController {
     private readonly frotaAuth: FrotaAuthService,
     private readonly frotaService: FrotaService,
   ) {}
+
+  /** Token de posto válido E credencial ainda ativa. Devolve também o contrato do posto. */
+  private async posto(auth: string) {
+    const payload = getPostoPayload(bearerToken(auth), this.frotaAuth);
+    const cred = await this.frotaAuth.credencialVigente(payload);
+    return { payload, contratoId: cred.contrato_id ?? null };
+  }
+
+  /** Token de solicitante válido E credencial ainda ativa. */
+  private async solicitante(auth: string) {
+    const payload = getVereadorPayload(bearerToken(auth), this.frotaAuth);
+    await this.frotaAuth.credencialVigente(payload);
+    return payload;
+  }
 
   // ================================================================
   // INFO PÚBLICA DO POSTO (para exibir na tela de login)
@@ -145,7 +172,7 @@ export class FrotaPublicController {
     @Headers('authorization') auth: string,
     @Req() req: Request,
   ) {
-    const payload = getPostoPayload(bearerToken(auth), this.frotaAuth);
+    const { payload, contratoId } = await this.posto(auth);
     const requisicao = await this.frotaAuth.verificarTokenAcesso(token);
     if (payload.orgaoId !== requisicao.orgao_id) {
       throw new UnauthorizedException('Este posto não pode confirmar requisições de outro órgão');
@@ -153,7 +180,8 @@ export class FrotaPublicController {
     const result = await this.frotaService.confirmarAbastecimento(
       requisicao.id,
       requisicao.orgao_id,
-      { ...body, atendente_nome: body.atendente_nome || payload.nome },
+      dadosDaConfirmacao(body, payload.nome),
+      { contratoId },
     );
     await this.frotaAuth.log(payload.sub, requisicao.orgao_id, getIp(req), getUserAgent(req),
       AcaoFrotaLog.CONFIRMAR_ABASTECIMENTO, { codigo: requisicao.codigo, token }, true);
@@ -172,8 +200,10 @@ export class FrotaPublicController {
     @Headers('authorization') auth: string,
     @Req() req: Request,
   ) {
-    const payload = getPostoPayload(bearerToken(auth), this.frotaAuth);
+    const { payload, contratoId } = await this.posto(auth);
     const result = await this.frotaService.verificarCodigo(codigo, payload.orgaoId);
+    // Autorização de outro contrato (outro posto do mesmo órgão): para este posto, não existe.
+    if (contratoId && result.contrato_id && result.contrato_id !== contratoId) throw new NotFoundException('Código não encontrado');
     if (result.status !== 'AUTORIZADO') throw new BadRequestException(`Autorização não disponível (status: ${result.status})`);
     await this.frotaAuth.log(payload.sub, payload.orgaoId, getIp(req), getUserAgent(req),
       AcaoFrotaLog.VERIFICAR_REQ, { codigo }, true);
@@ -187,9 +217,11 @@ export class FrotaPublicController {
     @Headers('authorization') auth: string,
     @Req() req: Request,
   ) {
-    const payload = getPostoPayload(bearerToken(auth), this.frotaAuth);
+    const { payload, contratoId } = await this.posto(auth);
+    // Pelo número interno, o posto prova que o motorista apareceu informando o código dele.
     const result = await this.frotaService.confirmarAbastecimento(
-      id, payload.orgaoId, { ...body, atendente_nome: body.atendente_nome || payload.nome },
+      id, payload.orgaoId, dadosDaConfirmacao(body, payload.nome),
+      { contratoId, codigoPosto: String(body?.codigo_posto ?? '') },
     );
     await this.frotaAuth.log(payload.sub, payload.orgaoId, getIp(req), getUserAgent(req),
       AcaoFrotaLog.CONFIRMAR_ABASTECIMENTO, { id }, true);
@@ -198,14 +230,31 @@ export class FrotaPublicController {
 
   @Put('posto/senha')
   async postoAlterarSenha(@Body() body: any, @Headers('authorization') auth: string, @Req() req: Request) {
-    const payload = getPostoPayload(bearerToken(auth), this.frotaAuth);
+    const { payload } = await this.posto(auth);
     return this.frotaAuth.alterarSenha(payload.sub, payload.orgaoId, body.senhaAtual, body.novaSenha, getIp(req), getUserAgent(req));
   }
 
   @Get('posto/dashboard')
   async postoDashboard(@Headers('authorization') auth: string, @Query('mes') mes?: string) {
-    const payload = getPostoPayload(bearerToken(auth), this.frotaAuth);
-    return this.frotaService.obterDashboardPosto(payload.orgaoId, mes);
+    const { payload, contratoId } = await this.posto(auth);
+    return this.frotaService.obterDashboardPosto(payload.orgaoId, mes, { contratoId });
+  }
+
+  /** Relatório do mês para o posto conferir a fatura: só o que ele abasteceu. `formato=csv` baixa a planilha. */
+  @Get('posto/relatorio/abastecimentos')
+  async postoRelatorioAbastecimentos(
+    @Headers('authorization') auth: string,
+    @Res() res: Response,
+    @Query('mes') mes?: string,
+    @Query('formato') formato?: string,
+  ) {
+    const { payload, contratoId } = await this.posto(auth);
+    const rel = await this.frotaService.relatorioAbastecimentos(payload.orgaoId, mes, { contratoId });
+    const orgao = await this.frotaService.nomeDoOrgao(payload.orgaoId);
+    if (formato !== 'csv') return res.json({ ...rel, orgao_nome: orgao, posto_nome: payload.nome });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="abastecimentos_${rel.mes}.csv"`);
+    res.send(relatorioAbastecimentosCsv(rel, `${orgao} — ${payload.nome}`));
   }
 
   @Get('posto/relatorio/siga')
@@ -214,7 +263,7 @@ export class FrotaPublicController {
     @Query('mes') mes: string,
     @Res() res: Response,
   ) {
-    const payload = getPostoPayload(bearerToken(auth), this.frotaAuth);
+    const { payload } = await this.posto(auth);
     const orgaoId = payload.orgaoId;
     const mesAtual = mes || new Date().toISOString().slice(0, 7);
     const dados = await this.frotaService.gerarDadosRelatorioSiga(orgaoId, mesAtual);
@@ -255,7 +304,7 @@ export class FrotaPublicController {
 
   @Get('vereador/me')
   async vereadorMe(@Headers('authorization') auth: string) {
-    const payload = getVereadorPayload(bearerToken(auth), this.frotaAuth);
+    const payload = await this.solicitante(auth);
     return this.frotaAuth.obterDadosVereador(payload.sub, payload.orgaoId);
   }
 
@@ -265,9 +314,10 @@ export class FrotaPublicController {
     @Headers('authorization') auth: string,
     @Req() req: Request,
   ) {
-    const payload = getVereadorPayload(bearerToken(auth), this.frotaAuth);
+    const payload = await this.solicitante(auth);
+    // Só o que o solicitante pode informar; data, contrato, códigos e status são do sistema.
     const dados = {
-      ...body,
+      ...dadosDoPedidoDoSolicitante(body),
       solicitante_nome: payload.nome,
       credencial_solicitante_id: payload.sub,
     };
@@ -280,7 +330,7 @@ export class FrotaPublicController {
   /** Veículos que o vereador pode escolher no pedido */
   @Get('vereador/veiculos')
   async vereadorVeiculos(@Headers('authorization') auth: string) {
-    const payload = getVereadorPayload(bearerToken(auth), this.frotaAuth);
+    const payload = await this.solicitante(auth);
     return this.frotaService.listarVeiculosParaVereador(payload.orgaoId, payload.sub);
   }
 
@@ -291,7 +341,7 @@ export class FrotaPublicController {
     @Headers('authorization') auth: string,
     @Req() req: Request,
   ) {
-    const payload = getVereadorPayload(bearerToken(auth), this.frotaAuth);
+    const payload = await this.solicitante(auth);
     const result = await this.frotaService.cancelarRequisicaoDoVereador(id, payload.orgaoId, payload.sub);
     await this.frotaAuth.log(payload.sub, payload.orgaoId, getIp(req), getUserAgent(req),
       AcaoFrotaLog.CANCELAR_REQUISICAO, { codigo: result.codigo }, true);
@@ -306,7 +356,7 @@ export class FrotaPublicController {
     @Headers('authorization') auth: string,
     @Req() req: Request,
   ) {
-    const payload = getVereadorPayload(bearerToken(auth), this.frotaAuth);
+    const payload = await this.solicitante(auth);
     const result = await this.frotaAuth.solicitarCotaExtra(payload.sub, payload.orgaoId, Number(body?.litros), body?.motivo || '');
     await this.frotaAuth.log(payload.sub, payload.orgaoId, getIp(req), getUserAgent(req),
       AcaoFrotaLog.SOLICITAR_COTA_EXTRA, { litros: Number(body?.litros), motivo: body?.motivo || '', gestor_avisado: result.gestor_avisado }, true);
@@ -315,7 +365,7 @@ export class FrotaPublicController {
 
   @Put('vereador/senha')
   async vereadorAlterarSenha(@Body() body: any, @Headers('authorization') auth: string, @Req() req: Request) {
-    const payload = getVereadorPayload(bearerToken(auth), this.frotaAuth);
+    const payload = await this.solicitante(auth);
     return this.frotaAuth.alterarSenha(payload.sub, payload.orgaoId, body.senhaAtual, body.novaSenha, getIp(req), getUserAgent(req));
   }
 }

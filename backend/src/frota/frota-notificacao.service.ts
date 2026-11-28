@@ -85,9 +85,12 @@ export class FrotaNotificacaoService {
   async pedidoAutorizado(req: FrotaRequisicao): Promise<void> {
     const alvo = await this.telefoneVereador(req);
     if (!alvo?.telefone) return;
+    const pedido = Number(req.quantidade_solicitada ?? req.quantidade_autorizada);
+    const parcial = pedido > Number(req.quantidade_autorizada) + 0.0005;
     const msg =
-      `✅ *Pedido ${req.codigo} aprovado*\n\n` +
+      `✅ *Pedido ${req.codigo} aprovado${parcial ? ' em parte' : ''}*\n\n` +
       `${this.litros(req.quantidade_autorizada)} de ${this.combustivel(req.tipo_combustivel)} · placa ${req.veiculo_placa}\n` +
+      (parcial ? `Você pediu ${this.litros(pedido)}; o gestor liberou ${this.litros(req.quantidade_autorizada)}.\n` : '') +
       `Código para o posto: *${req.codigo_posto}*\n` +
       (req.token_expiry ? `Válido até ${this.dataBR(req.token_expiry)}.\n` : '') +
       `\nMostre o QR ao posto: ${this.baseUrl}/frota/req/${req.token_acesso}`;

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { API_URL, authFetch } from '@/lib/api'
 import { toast } from "sonner"
+import { abrirRelatorioAbastecimentos, baixarArquivo, type RelatorioAbastecimentos } from '@/lib/frota/relatorio-abastecimentos'
 import { confirmarAcao } from "@/components/DialogoGlobal"
 
 interface Veiculo { id: string; placa: string; modelo: string; marca: string; tipo_combustivel: string; chassi?: string; renavam?: string; ativo?: boolean }
@@ -30,7 +31,7 @@ interface Contrato { id: string; numero_contrato: string; fornecedor_nome: strin
 interface Requisicao {
   id: string; codigo: string; codigo_posto?: string; solicitante_nome: string; solicitante_cargo?: string
   veiculo_placa: string; veiculo_modelo?: string; tipo_combustivel: string
-  quantidade_autorizada: number; quantidade_abastecida?: number; finalidade: string
+  quantidade_autorizada: number; quantidade_solicitada?: number | null; quantidade_abastecida?: number; finalidade: string
   status: string; data_requisicao: string; data_autorizacao?: string
   autorizado_por?: string; motivo_negacao?: string; data_abastecimento?: string
   valor_total?: number; contrato?: Contrato; token_acesso?: string
@@ -82,6 +83,9 @@ export default function RequisicoesPage() {
   const [modalNegar, setModalNegar] = useState(false)
   const [reqSelecionada, setReqSelecionada] = useState<Requisicao | null>(null)
   const [motivoNegacao, setMotivoNegacao] = useState('')
+  // Autorizar: o gestor confirma os litros e pode liberar menos do que foi pedido
+  const [reqAutorizar, setReqAutorizar] = useState<Requisicao | null>(null)
+  const [litrosLiberar, setLitrosLiberar] = useState('')
   const [contratoAtivo, setContratoAtivo] = useState<Contrato | null>(null)
   const [erroSaldo, setErroSaldo] = useState<string | null>(null)
   const [podeExcluirRequisicao, setPodeExcluirRequisicao] = useState(false)
@@ -165,12 +169,37 @@ export default function RequisicoesPage() {
     return Math.max(0, qtdContratada - qtdConsumida)
   }
 
-  const autorizar = async (req: Requisicao) => {
+  // Relatório do mês (pedido × liberado × abastecido): folha para imprimir/PDF ou planilha
+  const [gerandoRelatorio, setGerandoRelatorio] = useState(false)
+  const relatorioDoMes = async (formato: 'imprimir' | 'csv') => {
+    setGerandoRelatorio(true)
+    // A janela abre já no clique: depois da espera da rede o navegador a bloquearia como pop-up.
+    const janela = formato === 'imprimir' ? window.open('', '_blank') : null
+    try {
+      const res = await authFetch(`${API_URL}/api/frota/relatorio/abastecimentos?mes=${mes}${formato === 'csv' ? '&formato=csv' : ''}`)
+      if (!res.ok) { janela?.close(); toast.error('Não foi possível gerar o relatório.'); return }
+      if (formato === 'csv') { baixarArquivo(await res.blob(), `abastecimentos_${mes}.csv`); return }
+      const rel: RelatorioAbastecimentos = await res.json()
+      if (!abrirRelatorioAbastecimentos(rel, false, janela)) toast.error('O navegador bloqueou a janela do relatório. Permita pop-ups para este site.')
+    } catch { janela?.close(); toast.error('Não foi possível gerar o relatório.') } finally { setGerandoRelatorio(false) }
+  }
+
+  const litrosPedidos = (r: Requisicao) => Number(r.quantidade_solicitada ?? r.quantidade_autorizada) || 0
+  const abrirAutorizar = (req: Requisicao) => { setReqAutorizar(req); setLitrosLiberar(String(litrosPedidos(req))) }
+  const litrosLiberarNum = Number(String(litrosLiberar).replace(',', '.'))
+  const liberarInvalido = !reqAutorizar || !Number.isFinite(litrosLiberarNum) || litrosLiberarNum <= 0 || litrosLiberarNum > litrosPedidos(reqAutorizar) + 0.0005
+
+  const autorizar = async () => {
+    const req = reqAutorizar
+    if (!req || liberarInvalido) return
     setActionLoading(true)
     try {
-      const res = await authFetch(`${API_URL}/api/frota/requisicoes/${req.id}/autorizar`, { method: 'PUT' })
+      const res = await authFetch(`${API_URL}/api/frota/requisicoes/${req.id}/autorizar`, {
+        method: 'PUT', body: JSON.stringify({ quantidade_autorizada: litrosLiberarNum }),
+      })
       if (!res.ok) { const e = await res.json().catch(() => ({})); toast.error(e.message || 'Erro'); return }
       const atualizada: Requisicao = await res.json()
+      setReqAutorizar(null)
       carregar()
       if (atualizada.token_acesso) {
         window.open(`/frota/req/${atualizada.token_acesso}`, '_blank')
@@ -233,7 +262,13 @@ export default function RequisicoesPage() {
         <h1 className="text-xl font-bold flex items-center gap-2">
           <ClipboardList className="w-5 h-5 text-blue-600" />Requisições de Abastecimento
         </h1>
-        <Button onClick={abrirModal}><Plus className="w-4 h-4 mr-2" />Nova Requisição</Button>
+        <div className="flex gap-2 flex-wrap">
+          <Button variant="outline" onClick={() => relatorioDoMes('imprimir')} disabled={gerandoRelatorio} title="Pedido, liberado e abastecido de cada requisição do mês selecionado">
+            {gerandoRelatorio ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <ClipboardList className="w-4 h-4 mr-2" />}Relatório do mês
+          </Button>
+          <Button variant="outline" onClick={() => relatorioDoMes('csv')} disabled={gerandoRelatorio}>Planilha</Button>
+          <Button onClick={abrirModal}><Plus className="w-4 h-4 mr-2" />Nova Requisição</Button>
+        </div>
       </div>
 
       {/* Filtros */}
@@ -311,7 +346,12 @@ export default function RequisicoesPage() {
                     {r.veiculo_modelo && <p className="text-xs text-gray-400">{r.veiculo_modelo}</p>}
                   </TableCell>
                   <TableCell className="text-sm">{LABEL_COMB[r.tipo_combustivel] || r.tipo_combustivel}</TableCell>
-                  <TableCell className="text-right font-semibold text-orange-600">{fmtLitros(r.quantidade_autorizada)}</TableCell>
+                  <TableCell className="text-right font-semibold text-orange-600">
+                    {fmtLitros(r.quantidade_autorizada)}
+                    {r.status !== 'PENDENTE' && litrosPedidos(r) > Number(r.quantidade_autorizada) + 0.0005 && (
+                      <p className="text-xs font-normal text-gray-400">pediu {fmtLitros(litrosPedidos(r))}</p>
+                    )}
+                  </TableCell>
                   <TableCell className="text-right">
                     {r.status === 'ABASTECIDO' ? <span className="text-green-700 font-semibold">{fmtLitros(r.quantidade_abastecida || 0)}</span> : '—'}
                   </TableCell>
@@ -324,7 +364,7 @@ export default function RequisicoesPage() {
                     <div className="flex gap-1">
                       {r.status === 'PENDENTE' && (
                         <>
-                          <Button size="sm" variant="ghost" className="text-green-600 hover:text-green-800 text-xs px-2" onClick={() => autorizar(r)}>
+                          <Button size="sm" variant="ghost" className="text-green-600 hover:text-green-800 text-xs px-2" onClick={() => abrirAutorizar(r)}>
                             <CheckCircle className="w-3.5 h-3.5 mr-1" />Auth.
                           </Button>
                           <Button size="sm" variant="ghost" className="text-red-500 hover:text-red-700 text-xs px-2"
@@ -467,6 +507,35 @@ export default function RequisicoesPage() {
       </Dialog>
 
       {/* Modal Negar */}
+      <Dialog open={!!reqAutorizar} onOpenChange={(aberto) => { if (!aberto) setReqAutorizar(null) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-green-700">
+              <CheckCircle className="w-5 h-5" />Autorizar requisição
+            </DialogTitle>
+            <DialogDescription>{reqAutorizar?.codigo} — {reqAutorizar?.solicitante_nome} · {reqAutorizar?.veiculo_placa}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="litros-liberar">Litros liberados</Label>
+            <Input id="litros-liberar" type="number" min="0.001" step="0.001" inputMode="decimal"
+              value={litrosLiberar} onChange={e => setLitrosLiberar(e.target.value)} />
+            <p className="text-xs text-gray-500">
+              Pedido: {reqAutorizar ? fmtLitros(litrosPedidos(reqAutorizar)) : ''}. Você pode liberar menos; o que não for liberado volta para a cota do solicitante.
+            </p>
+            {reqAutorizar && litrosLiberarNum > litrosPedidos(reqAutorizar) + 0.0005 && (
+              <p className="text-xs text-red-600">Não é possível liberar mais do que foi pedido.</p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setReqAutorizar(null)}>Cancelar</Button>
+            <Button className="bg-green-600 hover:bg-green-700" onClick={autorizar} disabled={actionLoading || liberarInvalido}>
+              {actionLoading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+              {reqAutorizar && litrosLiberarNum < litrosPedidos(reqAutorizar) - 0.0005 ? 'Autorizar em parte' : 'Autorizar'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={modalNegar} onOpenChange={setModalNegar}>
         <DialogContent>
           <DialogHeader>

@@ -38,3 +38,52 @@ export function intervaloDoMes(mes: string): { inicio: string; fim: string } {
   const mm = String(m).padStart(2, '0');
   return { inicio: `${ano}-${mm}-01`, fim: `${ano}-${mm}-${String(ultimoDia).padStart(2, '0')}` };
 }
+
+/** Hoje ('YYYY-MM-DD') em horário de Brasília. `toISOString()` dá o dia de UTC: depois das 21h já é "amanhã". */
+export function hojeBrasil(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+
+/** Litros informados por alguém: número finito e maior que zero, senão null. */
+export function litrosValidos(valor: unknown): number | null {
+  const n = typeof valor === 'string' ? Number(valor.replace(',', '.')) : Number(valor);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * O que o SOLICITANTE pode informar no pedido feito pelo celular. Tudo o mais
+ * (data, contrato, código do posto, token, litros abastecidos, status…) é do
+ * sistema: aceitar o corpo inteiro deixava o pedido escolher a própria data
+ * (e sair da cota do mês) ou nascer com litros negativos (e aumentar a cota).
+ */
+export function dadosDoPedidoDoSolicitante(body: any): Record<string, unknown> {
+  const texto = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
+  const km = Number(body?.km_hodometro);
+  return {
+    veiculo_id: texto(body?.veiculo_id, 40),
+    veiculo_placa: texto(body?.veiculo_placa, 12)?.toUpperCase(),
+    tipo_combustivel: texto(body?.tipo_combustivel, 30),
+    quantidade_autorizada: body?.quantidade_autorizada,
+    finalidade: texto(body?.finalidade, 300),
+    observacoes: texto(body?.observacoes, 500),
+    km_hodometro: Number.isFinite(km) && km > 0 ? km : undefined,
+  };
+}
+
+/** Campos que o gestor pode corrigir num pedido ainda pendente. */
+export const CAMPOS_EDITAVEIS_REQUISICAO = [
+  'solicitante_nome', 'solicitante_cargo', 'veiculo_id', 'veiculo_placa', 'veiculo_modelo', 'veiculo_chassi',
+  'veiculo_renavam', 'tipo_combustivel', 'quantidade_autorizada', 'finalidade', 'observacoes', 'km_hodometro',
+] as const;
+
+/**
+ * Litros que o gestor libera ao autorizar: o que foi pedido, ou menos.
+ * Nunca mais — para aumentar, o solicitante faz outro pedido (e passa pela cota).
+ */
+export function litrosLiberados(pedido: number, informado: unknown): { litros: number } | { erro: string } {
+  if (informado === undefined || informado === null || informado === '') return { litros: pedido };
+  const n = litrosValidos(informado);
+  if (n === null) return { erro: 'Informe os litros liberados (maior que zero).' };
+  if (n > pedido + 0.0005) return { erro: `Não é possível liberar mais do que foi pedido (${pedido.toLocaleString('pt-BR', { maximumFractionDigits: 3 })} L).` };
+  return { litros: n };
+}

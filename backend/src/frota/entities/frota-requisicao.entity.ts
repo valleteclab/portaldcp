@@ -69,6 +69,14 @@ export class FrotaRequisicao {
   @Column({ type: 'decimal', precision: 12, scale: 3 })
   quantidade_autorizada: number;
 
+  /**
+   * Litros que o solicitante PEDIU. `quantidade_autorizada` é o que vale no posto
+   * e na cota: nasce igual ao pedido e o gestor pode reduzir ao autorizar
+   * (liberação parcial). Nulo nos pedidos antigos = igual ao autorizado.
+   */
+  @Column({ type: 'decimal', precision: 12, scale: 3, nullable: true })
+  quantidade_solicitada: number | null;
+
   @Column()
   finalidade: string;
 
