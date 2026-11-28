@@ -270,6 +270,17 @@ export class FrotaAuthService {
     return { message: 'Senha alterada com sucesso' };
   }
 
+  /**
+   * A credencial do token ainda existe e está ativa? O token vale 30 dias: sem
+   * esta checagem, um posto ou solicitante desativado (ou excluído) pelo gestor
+   * continuava operando até o token vencer.
+   */
+  async credencialVigente(payload: FrotaJwtPayload): Promise<FrotaCredencial> {
+    const cred = await this.credencialRepo.findOne({ where: { id: payload.sub, orgao_id: payload.orgaoId, ativo: true } });
+    if (!cred) throw new UnauthorizedException('Acesso desativado. Fale com o gestor da frota.');
+    return cred;
+  }
+
   validateFrotaToken(token: string): FrotaJwtPayload {
     try {
       const payload = this.jwtService.verify<FrotaJwtPayload>(token);
@@ -325,8 +336,7 @@ export class FrotaAuthService {
     });
     if (!credencial) throw new NotFoundException('Credencial não encontrada');
 
-    const mes = new Date().toISOString().slice(0, 7);
-    const [ano, m] = mes.split('-');
+    const mes = mesAtualBrasil();
 
     const todasRequisicoes = await this.requisicaoRepo.find({
       where: { orgao_id: orgaoId, credencial_solicitante_id: credencialId },

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between, ILike, Like, Or, DataSource, In } from 'typeorm';
 import * as crypto from 'crypto';
@@ -9,9 +9,10 @@ import { FrotaContrato } from './entities/frota-contrato.entity';
 import { FrotaRequisicao, StatusRequisicaoFrota } from './entities/frota-requisicao.entity';
 import { ContratosService } from '../contratos/contratos.service';
 import { UnidadeMedidaContrato } from '../almoxarifado/entities/item-contrato.entity';
-import { fimDoMesBrasil, mesAtualBrasil, intervaloDoMes } from './frota.utils';
+import { fimDoMesBrasil, mesAtualBrasil, intervaloDoMes, hojeBrasil, litrosValidos, litrosLiberados, CAMPOS_EDITAVEIS_REQUISICAO } from './frota.utils';
 import { FrotaCredencial } from './entities/frota-credencial.entity';
 import { FrotaNotificacaoService } from './frota-notificacao.service';
+import { montarRelatorioAbastecimentos, RelatorioAbastecimentos } from './relatorio-abastecimentos';
 
 @Injectable()
 export class FrotaService {
@@ -494,6 +495,13 @@ export class FrotaService {
   }
 
   async criarRequisicao(orgaoId: string, dados: any) {
+    // Litros: número de verdade e maior que zero. Pedido negativo somava ao
+    // contrário na cota (aumentava o disponível) e zero virava autorização vazia.
+    const litrosPedidos = litrosValidos(dados.quantidade_autorizada);
+    if (litrosPedidos === null) throw new BadRequestException('Informe a quantidade em litros (maior que zero).');
+    dados.quantidade_autorizada = litrosPedidos;
+    dados.quantidade_solicitada = litrosPedidos;
+
     const codigo = await this.gerarCodigoRequisicao(orgaoId);
 
     // Pedido do app vem só com a placa: acha o veículo cadastrado (ignora hífen,
@@ -515,12 +523,27 @@ export class FrotaService {
       const veiculo = await this.veiculoRepository.findOne({
         where: { id: dados.veiculo_id, orgao_id: orgaoId },
       });
+      // Veículo de outro órgão (ou inexistente) não entra no pedido.
+      if (!veiculo) dados.veiculo_id = null;
       if (veiculo) {
         dados.veiculo_placa = dados.veiculo_placa || veiculo.placa;
         dados.veiculo_modelo = dados.veiculo_modelo || `${veiculo.modelo} (${veiculo.marca})`;
         dados.veiculo_chassi = dados.veiculo_chassi || veiculo.chassi;
         dados.veiculo_renavam = dados.veiculo_renavam || veiculo.renavam;
         dados.tipo_combustivel = dados.tipo_combustivel || veiculo.tipo_combustivel;
+      }
+    }
+
+    // Solicitante com veículos vinculados só pede para eles: sem isto, a lista da
+    // tela era só sugestão e qualquer placa digitada passava.
+    if (dados.credencial_solicitante_id) {
+      const cred = await this.credencialRepository.findOne({
+        where: { id: dados.credencial_solicitante_id, orgao_id: orgaoId },
+        select: ['id', 'veiculo_ids'],
+      });
+      const vinculados = (cred?.veiculo_ids || []).filter(Boolean);
+      if (vinculados.length > 0 && !vinculados.includes(dados.veiculo_id)) {
+        throw new BadRequestException('Este veículo não está vinculado ao seu acesso. Escolha um da lista ou fale com o gestor.');
       }
     }
 
@@ -533,6 +556,7 @@ export class FrotaService {
     // Validar saldo disponível
     if (dados.contrato_id) {
       const contrato = await this.contratoRepository.findOne({ where: { id: dados.contrato_id, orgao_id: orgaoId } });
+      if (!contrato) throw new BadRequestException('Contrato de combustível não encontrado neste órgão.');
       const qtdAutorizada = Number(dados.quantidade_autorizada) || 0;
       const saldo = this.getSaldoDisponivelContrato(contrato, dados.tipo_combustivel || '');
       if (saldo !== Infinity && qtdAutorizada > saldo) {
@@ -542,7 +566,7 @@ export class FrotaService {
       }
     }
 
-    const data_requisicao = dados.data_requisicao || new Date().toISOString().split('T')[0];
+    const data_requisicao = dados.data_requisicao || hojeBrasil();
     const credencialId: string | undefined = dados.credencial_solicitante_id;
 
     const salvo = await this.dataSource.transaction(async (manager) => {
@@ -623,11 +647,26 @@ export class FrotaService {
     if (req.status !== StatusRequisicaoFrota.PENDENTE) {
       throw new BadRequestException('Apenas requisições pendentes podem ser editadas');
     }
-    Object.assign(req, dados);
+    // Só os campos do pedido: status, litros abastecidos, valor, token e órgão
+    // não se alteram por aqui (cada um tem a sua ação, com as suas regras).
+    for (const campo of CAMPOS_EDITAVEIS_REQUISICAO) {
+      if (dados?.[campo] !== undefined) (req as any)[campo] = dados[campo];
+    }
+    if (dados?.quantidade_autorizada !== undefined) {
+      const litros = litrosValidos(dados.quantidade_autorizada);
+      if (litros === null) throw new BadRequestException('Informe a quantidade em litros (maior que zero).');
+      req.quantidade_autorizada = litros;
+      req.quantidade_solicitada = litros;
+    }
     return this.requisicaoRepository.save(req);
   }
 
-  async autorizarRequisicao(id: string, orgaoId: string, autorizadoPor: string) {
+  /**
+   * Autoriza o pedido. `litrosInformados` permite liberar MENOS do que foi pedido
+   * (liberação parcial): o pedido original fica em `quantidade_solicitada` e o
+   * que vale no posto e na cota é `quantidade_autorizada`.
+   */
+  async autorizarRequisicao(id: string, orgaoId: string, autorizadoPor: string, litrosInformados?: unknown) {
     // Lock na requisição (evita autorizar duas vezes) e no contrato (evita duas
     // autorizações simultâneas passarem na checagem de saldo com o mesmo saldo).
     return this.dataSource.transaction(async (manager) => {
@@ -639,6 +678,11 @@ export class FrotaService {
       if (req.status !== StatusRequisicaoFrota.PENDENTE) {
         throw new BadRequestException('Apenas requisições pendentes podem ser autorizadas');
       }
+      const pedido = Number(req.quantidade_solicitada ?? req.quantidade_autorizada) || 0;
+      const liberado = litrosLiberados(pedido, litrosInformados);
+      if ('erro' in liberado) throw new BadRequestException(liberado.erro);
+      req.quantidade_solicitada = pedido;
+      req.quantidade_autorizada = liberado.litros;
       const contrato = req.contrato_id
         ? await manager.findOne(FrotaContrato, {
             where: { id: req.contrato_id, orgao_id: orgaoId },
@@ -743,7 +787,7 @@ export class FrotaService {
     atendente_nome?: string;
     km_hodometro?: number;
     observacoes?: string;
-  }) {
+  }, doPosto?: { contratoId: string | null; codigoPosto?: string }) {
     const qtd = Number(dados.quantidade_abastecida);
     if (!Number.isFinite(qtd) || qtd <= 0) {
       throw new BadRequestException('Informe a quantidade abastecida em litros.');
@@ -759,6 +803,19 @@ export class FrotaService {
       if (!req) throw new NotFoundException('Requisição não encontrada');
       if (req.status !== StatusRequisicaoFrota.AUTORIZADO) {
         throw new BadRequestException('Apenas requisições autorizadas podem ser confirmadas');
+      }
+      if (doPosto) {
+        // Posto só confirma o que é do contrato dele, dentro da validade e — quando
+        // confirma pelo número interno — mostrando o código que o motorista apresentou.
+        if (doPosto.contratoId && req.contrato_id && doPosto.contratoId !== req.contrato_id) {
+          throw new ForbiddenException('Esta autorização é de outro contrato de combustível.');
+        }
+        if (req.token_expiry && new Date() > req.token_expiry) {
+          throw new BadRequestException('Autorização vencida. Peça ao gestor uma nova.');
+        }
+        if (doPosto.codigoPosto !== undefined && String(doPosto.codigoPosto || '').trim().toUpperCase() !== String(req.codigo_posto || '')) {
+          throw new ForbiddenException('Informe o código da autorização apresentado pelo motorista.');
+        }
       }
       // Tolerância de 2% sobre o autorizado (a bomba pode passar alguns centilitros)
       const autorizada = Number(req.quantidade_autorizada) || 0;
@@ -818,18 +875,27 @@ export class FrotaService {
   // DASHBOARD DO POSTO
   // ============================================================
 
-  async obterDashboardPosto(orgaoId: string, mes?: string) {
-    const mesAtual = mes || new Date().toISOString().slice(0, 7);
+  /**
+   * `paraOPosto`: versão que vai para o painel público do posto. Ele vê só o que
+   * JÁ abasteceu (e do contrato dele). As autorizações ainda não usadas não vão —
+   * com o código e o token delas o posto podia registrar um abastecimento sem o
+   * motorista nunca ter aparecido.
+   */
+  async obterDashboardPosto(orgaoId: string, mes?: string, paraOPosto?: { contratoId: string | null }) {
+    const mesAtual = mes || mesAtualBrasil();
     const { inicio: dataInicio, fim: dataFim } = intervaloDoMes(mesAtual);
 
     const contratoAtivo = await this.obterContratoAtivo(orgaoId);
 
     // Requisições do mês
-    const requisicoes = await this.requisicaoRepository.find({
+    const todasDoMes = await this.requisicaoRepository.find({
       where: { orgao_id: orgaoId, data_requisicao: Between(dataInicio, dataFim) },
       relations: ['contrato'],
       order: { created_at: 'DESC' },
     });
+    const requisicoes = paraOPosto?.contratoId
+      ? todasDoMes.filter((r) => !r.contrato_id || r.contrato_id === paraOPosto.contratoId)
+      : todasDoMes;
 
     const abastecidas = requisicoes.filter(r => r.status === StatusRequisicaoFrota.ABASTECIDO);
     const autorizadas = requisicoes.filter(r => r.status === StatusRequisicaoFrota.AUTORIZADO);
@@ -869,13 +935,36 @@ export class FrotaService {
       percentual_usado: percentualUsado,
       litros_restantes: litrosRestantes,
       por_solicitante: rankingSolicitantes,
-      requisicoes,
+      requisicoes: paraOPosto
+        ? abastecidas.map(({ token_acesso, token_expiry, codigo_posto, ...resto }) => resto)
+        : requisicoes,
     };
   }
 
   // ============================================================
   // RELATÓRIO SIGA (dados para exportação)
   // ============================================================
+
+  /** Nome do órgão para o cabeçalho dos relatórios. */
+  async nomeDoOrgao(orgaoId: string): Promise<string> {
+    const [o] = await this.dataSource.query(`SELECT nome FROM orgaos WHERE id = $1`, [orgaoId]);
+    return o?.nome || '';
+  }
+
+  /**
+   * Relatório mensal de abastecimentos (pedido × liberado × abastecido), pelo mês
+   * do pedido — o mesmo critério do painel e do arquivo do SIGA, para os totais
+   * baterem. `paraOPosto`: só o que já abasteceu, e do contrato dele.
+   */
+  async relatorioAbastecimentos(orgaoId: string, mes?: string, paraOPosto?: { contratoId: string | null }): Promise<RelatorioAbastecimentos> {
+    const mesRef = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(mes || '')) ? String(mes) : mesAtualBrasil();
+    const { inicio, fim } = intervaloDoMes(mesRef);
+    const where: any = { orgao_id: orgaoId, data_requisicao: Between(inicio, fim) };
+    if (paraOPosto) where.status = StatusRequisicaoFrota.ABASTECIDO;
+    let lista = await this.requisicaoRepository.find({ where });
+    if (paraOPosto?.contratoId) lista = lista.filter((r) => !r.contrato_id || r.contrato_id === paraOPosto.contratoId);
+    return montarRelatorioAbastecimentos(mesRef, lista as any, !!paraOPosto);
+  }
 
   async gerarDadosRelatorioSiga(orgaoId: string, mes: string) {
     const { inicio: dataInicio, fim: dataFim } = intervaloDoMes(mes);
