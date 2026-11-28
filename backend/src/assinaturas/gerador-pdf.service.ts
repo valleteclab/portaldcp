@@ -180,7 +180,7 @@ export class GeradorPdfService {
             if (Array.isArray(parsed)) numsEmpenho = parsed;
           } catch {}
           if (numsEmpenho.length > 0) {
-            const empenhoStr = numsEmpenho.map(n => `#${n}`).join(', ');
+            const empenhoStr = numsEmpenho.join(', ');
             campo('Nota de Empenho:', empenhoStr, marginL, rowY, contentW - labelW);
             rowY += alturaLinha(empenhoStr, contentW - labelW);
           }
@@ -484,7 +484,7 @@ export class GeradorPdfService {
             if (Array.isArray(parsed)) numsEmpenho = parsed;
           } catch {}
           if (numsEmpenho.length > 0) {
-            const empenhoStr = numsEmpenho.map(n => `#${n}`).join(', ');
+            const empenhoStr = numsEmpenho.join(', ');
             campo('Nota de Empenho:', empenhoStr, marginL, rowY, contentW - labelW);
             rowY += alturaLinha(empenhoStr, contentW - labelW);
           }
