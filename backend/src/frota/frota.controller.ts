@@ -219,9 +219,11 @@ export class FrotaController {
   async autorizarRequisicao(
     @Param('id', ParseUUIDPipe) id: string,
     @Req() req: { user: JwtPayload },
+    @Body() body?: { quantidade_autorizada?: number | string },
   ) {
     const nome = await this.getUserName(req.user);
-    return this.frotaService.autorizarRequisicao(id, this.getOrgaoId(req.user), nome);
+    // Sem litros no corpo = libera o que foi pedido; com litros, libera menos (parcial).
+    return this.frotaService.autorizarRequisicao(id, this.getOrgaoId(req.user), nome, body?.quantidade_autorizada);
   }
 
   @Put('requisicoes/:id/negar')

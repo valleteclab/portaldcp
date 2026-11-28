@@ -242,6 +242,8 @@ export default function PostoPage() {
           quantidade_abastecida: parseFloat(qtdAbastecida) || 0,
           km_hodometro: kmHodometro ? parseFloat(kmHodometro) : undefined,
           atendente_nome: atendenteNome || undefined,
+          // exigido quando a confirmação vai pelo número interno (sem o token do QR)
+          codigo_posto: reqVerificada.codigo_posto,
         }),
       })
       if (res.status === 401) { clearToken(); return }

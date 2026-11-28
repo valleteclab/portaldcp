@@ -14,7 +14,7 @@ interface VereadorInfo { tipo?: 'VEREADOR' | 'VEREADOR_PORTAL'; nome: string; ca
 interface CredencialInfo { id: string; nome: string; cargo?: string; orgao_nome?: string; cota_mensal_litros: number; veiculo_ids: string[] }
 interface Requisicao {
   id: string; codigo: string; codigo_posto?: string; tipo_combustivel: string
-  quantidade_autorizada: number; quantidade_abastecida?: number; finalidade: string
+  quantidade_autorizada: number; quantidade_solicitada?: number | null; quantidade_abastecida?: number; finalidade: string
   status: string; data_requisicao: string; veiculo_placa: string; veiculo_modelo?: string
   token_acesso?: string; token_expiry?: string
 }
@@ -34,7 +34,11 @@ const FROTA_PUB = `${API_URL}/api/frota-pub`
 
 const TZ_BRASIL = 'America/Sao_Paulo'
 const fmtLitros = (v: number) => `${Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 1 })} L`
-const fmtData = (d: string) => d ? new Date(d).toLocaleDateString('pt-BR', { timeZone: TZ_BRASIL }) : ''
+// Data sem hora ('2026-11-28') não passa por fuso: new Date() a leria como meia-noite UTC e mostraria o dia anterior.
+const fmtData = (d: string) => !d ? '' : /^\d{4}-\d{2}-\d{2}$/.test(d) ? d.split('-').reverse().join('/') : new Date(d).toLocaleDateString('pt-BR', { timeZone: TZ_BRASIL })
+/** Liberação parcial: o gestor autorizou menos litros do que foi pedido. */
+const liberadoEmParte = (r: { status: string; quantidade_autorizada: number; quantidade_solicitada?: number | null }) =>
+  r.status !== 'PENDENTE' && Number(r.quantidade_solicitada ?? 0) > Number(r.quantidade_autorizada) + 0.0005
 const initials = (n: string) => n.split(' ').filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('')
 
 
@@ -471,6 +475,9 @@ export default function VereadorSlugPage() {
                 <div className="bg-green-700/50 rounded-xl p-3">
                   <p className="text-green-300 text-xs uppercase tracking-wide">LITROS</p>
                   <p className="text-white font-bold">{fmtLitros(exibir.quantidade_autorizada)}</p>
+                  {liberadoEmParte(exibir) && (
+                    <p className="text-green-200 text-xs mt-0.5">Você pediu {fmtLitros(Number(exibir.quantidade_solicitada))}</p>
+                  )}
                 </div>
                 <div className="bg-green-700/50 rounded-xl p-3">
                   <p className="text-green-300 text-xs uppercase tracking-wide">COMBUSTÍVEL</p>
@@ -604,8 +611,11 @@ export default function VereadorSlugPage() {
                     <option key={v.id} value={v.placa}>{v.placa}{v.modelo ? ` — ${v.modelo}` : ''}{v.marca ? ` (${v.marca})` : ''}</option>
                   ))}
                 </select>
-                <button type="button" onClick={() => { setPlacaManual(true); setFormPedido({ ...formPedido, veiculo_placa: '' }) }}
-                  className="text-xs text-slate-500 underline">Veículo não está na lista — digitar a placa</button>
+                {/* Com veículos vinculados ao acesso, o pedido só vale para eles (o servidor recusa outra placa) */}
+                {!(data?.credencial?.veiculo_ids?.length) && (
+                  <button type="button" onClick={() => { setPlacaManual(true); setFormPedido({ ...formPedido, veiculo_placa: '' }) }}
+                    className="text-xs text-slate-500 underline">Veículo não está na lista — digitar a placa</button>
+                )}
               </>
             ) : (
               <>
@@ -726,7 +736,8 @@ export default function VereadorSlugPage() {
               <span className={`text-xs px-2 py-1 rounded-full border ${s.color}`}>{s.label}</span>
             </div>
             <div className="grid grid-cols-2 gap-2 text-sm">
-              <div><span className="text-slate-400 text-xs">Litros</span><br /><span className="font-semibold">{r.status === 'ABASTECIDO' ? fmtLitros(r.quantidade_abastecida || 0) : fmtLitros(r.quantidade_autorizada)}</span></div>
+              <div><span className="text-slate-400 text-xs">Litros</span><br /><span className="font-semibold">{r.status === 'ABASTECIDO' ? fmtLitros(r.quantidade_abastecida || 0) : fmtLitros(r.quantidade_autorizada)}</span>
+                {liberadoEmParte(r) && <span className="block text-xs text-amber-600">pediu {fmtLitros(Number(r.quantidade_solicitada))}, liberado {fmtLitros(r.quantidade_autorizada)}</span>}</div>
               <div><span className="text-slate-400 text-xs">Combustível</span><br /><span className="font-semibold">{r.tipo_combustivel}</span></div>
               <div><span className="text-slate-400 text-xs">Veículo</span><br /><span className="font-mono font-semibold">{r.veiculo_placa}</span></div>
               <div><span className="text-slate-400 text-xs">Data</span><br /><span className="font-semibold">{fmtData(r.data_requisicao)}</span></div>
