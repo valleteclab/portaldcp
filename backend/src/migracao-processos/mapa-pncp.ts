@@ -219,7 +219,7 @@ export function numeroProcessoDoPncp(c: { processo?: string | null; numeroCompra
   // "PROCESSO ADMINISTRATIVO Nº 133/2026" → "133/2026" (o rótulo a tela já põe)
   const processo = String(c.processo ?? '')
     .replace(/\s+/g, ' ')
-    .replace(/^\s*(processo(\s+administrativo)?|p\.?\s?a\.?)\s*(n[ºo°.]*\s*)?(?=\d)/i, '')
+    .replace(/^\s*(processo(\s+adminis\w+)?|p\.?\s?a\.?)\s*(n[ºo°.]*\s*)?(?=\d)/i, '')
     .trim();
   if (processo) return processo.slice(0, 60);
   return `${String(c.modalidadeNome ?? 'Compra').split(' - ')[0]} ${String(c.numeroCompra ?? '').trim()}/${c.anoCompra ?? ''}`.trim().slice(0, 60);

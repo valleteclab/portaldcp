@@ -16,6 +16,8 @@ import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { AbaContratos } from "./contratos"
 
 interface Modalidade { id: number; nome: string; importavel: boolean }
 interface Linha {
@@ -54,7 +56,7 @@ async function pedir<T>(caminho: string, corpo?: unknown): Promise<T> {
   return j as T
 }
 
-export default function MigracaoProcessosPage() {
+function AbaProcessos() {
   const [modalidades, setModalidades] = useState<Modalidade[]>([])
   const [maxPorVez, setMaxPorVez] = useState(60)
   const [cnpj, setCnpj] = useState("")
@@ -143,16 +145,7 @@ export default function MigracaoProcessosPage() {
   }
 
   return (
-    <div className="space-y-6 p-6">
-      <div>
-        <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900"><DownloadCloud className="h-6 w-6 text-blue-600" /> Migração de processos</h1>
-        <p className="mt-1 max-w-3xl text-sm text-slate-600">
-          Traga para o sistema, de uma vez, os processos que o órgão já publicou no PNCP — feitos em papel ou em outra plataforma.
-          Cada um entra com os dados, os itens, os documentos publicados e, quando já houver, o vencedor e o valor de cada item.
-          Nada é publicado de novo no PNCP.
-        </p>
-      </div>
-
+    <div className="space-y-6">
       <div className="rounded-lg border bg-white p-4">
         <div className="grid gap-4 md:grid-cols-[220px_120px_1fr]">
           <div>
@@ -331,6 +324,28 @@ export default function MigracaoProcessosPage() {
           </ul>
         </div>
       )}
+    </div>
+  )
+}
+
+export default function MigracaoProcessosPage() {
+  return (
+    <div className="space-y-6 p-6">
+      <div>
+        <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900"><DownloadCloud className="h-6 w-6 text-blue-600" /> Migração de processos</h1>
+        <p className="mt-1 max-w-3xl text-sm text-slate-600">
+          Traga para o sistema, de uma vez, o que o órgão já publicou no PNCP — feito em papel ou em outra plataforma: os processos
+          (dados, itens, documentos e resultado) e os contratos já assinados. Nada é publicado de novo no PNCP.
+        </p>
+      </div>
+      <Tabs defaultValue="processos">
+        <TabsList>
+          <TabsTrigger value="processos">Processos</TabsTrigger>
+          <TabsTrigger value="contratos">Contratos</TabsTrigger>
+        </TabsList>
+        <TabsContent value="processos" className="mt-4"><AbaProcessos /></TabsContent>
+        <TabsContent value="contratos" className="mt-4"><AbaContratos /></TabsContent>
+      </Tabs>
     </div>
   )
 }

@@ -349,6 +349,20 @@ export class MigracaoProcessosService {
     return { arquivos, pecas, publicados: noPncp, aproveitados };
   }
 
+  /** Fornecedor pelo CNPJ/CPF: o do cadastro, ou um cadastro rápido com o nome que veio do PNCP. */
+  async fornecedorDoDocumento(documento: string, nome: string | null | undefined): Promise<string> {
+    const doc = soDigitos(documento);
+    const existente = await this.fornecedores.verificarCnpjExistente(doc, undefined, true).catch(() => null);
+    if (existente?.existe && existente.fornecedor?.id) return String(existente.fornecedor.id);
+    return String((await this.fornecedores.cadastroRapidoOrgao(doc, String(nome || `Fornecedor ${doc}`))).id);
+  }
+
+  /** Processo já importado deste órgão para a contratação do PNCP (ou null). */
+  async processoImportado(orgaoId: string, numeroControleCompra: string): Promise<{ licitacao_id: string; numero_processo: string } | null> {
+    const r = (await this.importadas(orgaoId, [numeroControleCompra])).get(numeroControleCompra);
+    return r ? { licitacao_id: r.licitacao_id, numero_processo: r.numero_processo } : null;
+  }
+
   /** Importa UMA contratação. Erro aqui = nada foi criado (ou o processo foi criado e o resto vira aviso). */
   async importarUma(ator: Ator, orgaoId: string, nomeDeQuem: string, numeroControle: string) {
     const ref = lerNumeroControle(numeroControle);
@@ -463,10 +477,7 @@ export class MigracaoProcessosService {
           const doc = soDigitos(v.niFornecedor);
           let fornecedorId = fornecedorDoDoc.get(doc);
           if (!fornecedorId) {
-            const existente = await this.fornecedores.verificarCnpjExistente(doc, undefined, true).catch(() => null);
-            fornecedorId = existente?.existe && (existente as any).fornecedor?.id
-              ? String((existente as any).fornecedor.id)
-              : String((await this.fornecedores.cadastroRapidoOrgao(doc, String(v.nomeRazaoSocialFornecedor || `Fornecedor ${doc}`))).id);
+            fornecedorId = await this.fornecedorDoDocumento(doc, v.nomeRazaoSocialFornecedor);
             fornecedorDoDoc.set(doc, fornecedorId);
           }
           linhas.push({ item_id: itemId, fornecedor_id: fornecedorId, valor_unitario: Number(v.valorUnitarioHomologado) });
