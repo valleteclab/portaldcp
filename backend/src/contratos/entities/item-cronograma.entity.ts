@@ -104,6 +104,10 @@ export class ItemCronograma {
   @Column({ type: 'text', nullable: true })
   observacoes: string;
 
+  /** Item do contrato de origem, quando o item foi passado para medição. */
+  @Column({ type: 'uuid', nullable: true })
+  item_contrato_id: string | null;
+
   @CreateDateColumn()
   created_at: Date;
 

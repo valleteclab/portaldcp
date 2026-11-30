@@ -23,6 +23,7 @@ import type { Response } from 'express';
 import { createReadStream, existsSync } from 'fs';
 import * as path from 'path';
 import { RequireModule } from '../auth/require-module.decorator';
+import { ItensPorMedicaoService } from './itens-por-medicao.service';
 import { AcessoContratoDoOrgao } from '../auth/acesso';
 import { ModuloSistema } from '../orgaos/enums/modulos.enum';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -59,6 +60,7 @@ export class ModalidadesContratoController {
     private readonly fatorTransparencia: FatorTransparenciaService,
     private readonly conciliacaoFator_: ConciliacaoFatorService,
     private readonly conciliacaoScheduler: ConciliacaoFatorScheduler,
+    private readonly itensPorMedicao: ItensPorMedicaoService,
     @InjectRepository(Usuario)
     private readonly usuarioRepository: Repository<Usuario>,
     @InjectRepository(Contrato)
@@ -947,6 +949,50 @@ export class ModalidadesContratoController {
    * Renumera as medições do contrato pela competência (depois de lançamentos
    * retroativos). `?simular=true` devolve o que mudaria, sem alterar.
    */
+  // ============================================================================
+  // ITENS PAGOS POR MEDIÇÃO (contrato por item e quantidade)
+  // ============================================================================
+
+  /** O que acontece se estes itens passarem a ser pagos por medição. */
+  @Get(':contratoId/itens-por-medicao/previa')
+  async previaItensPorMedicao(
+    @Param('contratoId') contratoId: string,
+    @Req() request: { user: JwtPayload },
+    @Query('itens') itens?: string,
+  ) {
+    const ids = String(itens || '').split(',').map((s) => s.trim()).filter(Boolean);
+    return this.itensPorMedicao.previa(contratoId, this.getOrgaoId(request.user), ids);
+  }
+
+  @Post(':contratoId/itens-por-medicao')
+  async aplicarItensPorMedicao(
+    @Param('contratoId') contratoId: string,
+    @Req() request: { user: JwtPayload },
+    @Body() body: { item_ids?: string[] },
+  ) {
+    const usuario = await this.usuarioRepository.findOne({ where: { id: request.user.sub } });
+    return this.itensPorMedicao.aplicar(
+      contratoId,
+      this.getOrgaoId(request.user),
+      Array.isArray(body?.item_ids) ? body.item_ids : [],
+      { id: request.user.sub, nome: usuario?.nome || usuario?.email || 'Usuário' },
+    );
+  }
+
+  @Delete(':contratoId/itens-por-medicao/:itemContratoId')
+  async reverterItemPorMedicao(
+    @Param('contratoId') contratoId: string,
+    @Param('itemContratoId') itemContratoId: string,
+    @Req() request: { user: JwtPayload },
+  ) {
+    const usuario = await this.usuarioRepository.findOne({ where: { id: request.user.sub } });
+    await this.itensPorMedicao.reverter(contratoId, this.getOrgaoId(request.user), itemContratoId, {
+      id: request.user.sub,
+      nome: usuario?.nome || usuario?.email || 'Usuário',
+    });
+    return { ok: true };
+  }
+
   @Post(':contratoId/medicoes/reordenar')
   async reordenarMedicoes(
     @Param('contratoId') contratoId: string,

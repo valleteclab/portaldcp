@@ -662,14 +662,17 @@ export class FornecedorMedicaoController {
     @AtorAtual() ator: Ator,
   ) {
     const fornecedorId = this.fornecedor(ator, fornecedorIdInformado);
-    const contratos = await this.contratoRepository.find({
-      where: {
-        fornecedor_id: fornecedorId,
-        modalidade_execucao: In([ModalidadeExecucao.MEDICAO, ModalidadeExecucao.CONTINUADO, ModalidadeExecucao.LICENCA]),
-      },
-      relations: ['orgao'],
-      order: { created_at: 'DESC' },
-    });
+    // Contratos por item e quantidade entram quando têm itens pagos por medição
+    const contratos = await this.contratoRepository
+      .createQueryBuilder('c')
+      .leftJoinAndSelect('c.orgao', 'orgao')
+      .where('c.fornecedor_id = :fornecedorId', { fornecedorId })
+      .andWhere(
+        '(c.modalidade_execucao IN (:...modalidades) OR EXISTS (SELECT 1 FROM itens_contrato icm WHERE icm.contrato_id = c.id AND icm.pagamento_por_medicao = true))',
+        { modalidades: [ModalidadeExecucao.MEDICAO, ModalidadeExecucao.CONTINUADO, ModalidadeExecucao.LICENCA] },
+      )
+      .orderBy('c.created_at', 'DESC')
+      .getMany();
 
     // Para cada contrato, buscar resumo de medições
     const resultado = [];

@@ -203,6 +203,13 @@ export class OrdemFornecimento {
   @Column({ type: 'varchar', length: 16, nullable: true })
   codigo_validacao: string | null; // Código para validar autenticidade do documento
 
+  /**
+   * Ordem de serviço passada para medição (itens pagos por medição): o
+   * documento continua valendo, mas a nota fiscal vai pela medição.
+   */
+  @Column({ type: 'timestamp', nullable: true })
+  passada_para_medicao_em: Date | null;
+
   // ============================================================================
   // RESPONSÁVEIS
   // ============================================================================
