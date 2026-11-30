@@ -164,6 +164,14 @@ export class ItemContrato {
   @Column({ type: 'decimal', precision: 15, scale: 4 })
   saldo_disponivel: number;
 
+  /**
+   * Item de serviço de contrato por item e quantidade pago por medição: tem
+   * espelho no cronograma (itens_cronograma.item_contrato_id) e deixa de valer
+   * para requisição comum / ordem de fornecimento — o saldo fica só lá.
+   */
+  @Column({ type: 'boolean', default: false })
+  pagamento_por_medicao: boolean;
+
   // ============================================================================
   // REFERÊNCIA À LICITAÇÃO
   // ============================================================================

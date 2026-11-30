@@ -29,6 +29,7 @@ import { Medicao, StatusMedicao } from './entities/medicao.entity';
 import { AnexoMedicao } from './entities/anexo-medicao.entity';
 import { ItemMedicao } from './entities/item-medicao.entity';
 import { MensagemSolicitacaoMedicao } from './entities/mensagem-solicitacao-medicao.entity';
+import { ItensPorMedicaoService } from './itens-por-medicao.service';
 import { conferirDiscriminacaoFechaNota } from './discriminacao-fecha-nota.util';
 import { DiscriminacaoDespesaMedicao } from './entities/discriminacao-despesa-medicao.entity';
 import { ItemContrato } from '../almoxarifado/entities/item-contrato.entity';
@@ -298,7 +299,7 @@ export class MedicaoService {
   private normalizarOSRequisicao(req: Requisicao): any {
     return {
       ...req,
-      numero_os: req.numero,
+      numero_os: req.ordem_origem_numero || req.numero,
       descricao: req.descricao_os,
       data_aprovacao: req.data_autorizacao,
       aprovador_nome: req.usuario_autorizador_nome,
@@ -718,7 +719,7 @@ export class MedicaoService {
     try {
       const rows: Array<{ item_id: string } & OsDoItem> = await this.itemCronogramaRepository.manager.query(
         `SELECT rio.item_cronograma_id AS item_id, r.id AS os_id,
-                r.numero AS os_numero, r.status AS os_status,
+                COALESCE(r.ordem_origem_numero, r.numero) AS os_numero, r.status AS os_status,
                 (COALESCE(r.modo_os, '') <> 'ORDEM_GLOBAL' AND EXISTS (
                    SELECT 1 FROM medicoes m
                     WHERE m.requisicao_id = r.id AND m.status <> 'REJEITADA'
@@ -5383,7 +5384,7 @@ export class MedicaoService {
     const contratos = await this.contratoRepository
       .createQueryBuilder('c')
       .where('c.orgao_id = :orgaoId', { orgaoId })
-      .andWhere('c.modalidade_execucao IN (:...modalidades)', {
+      .andWhere(this.FILTRO_CONTRATO_COM_MEDICAO, {
         modalidades: this.MODALIDADES_COM_MEDICAO,
       })
       .orderBy('c.created_at', 'DESC')
@@ -5465,7 +5466,7 @@ export class MedicaoService {
       .createQueryBuilder('c')
       .leftJoinAndSelect('c.fornecedor', 'f')
       .where('c.orgao_id = :orgaoId', { orgaoId })
-      .andWhere('c.modalidade_execucao IN (:...modalidades)', {
+      .andWhere(this.FILTRO_CONTRATO_COM_MEDICAO, {
         modalidades: this.MODALIDADES_COM_MEDICAO,
       })
       .orderBy('c.created_at', 'DESC')
@@ -5583,7 +5584,7 @@ export class MedicaoService {
       where: { id: contratoId },
     });
     if (!contrato) throw new NotFoundException('Contrato não encontrado');
-    if (!this.MODALIDADES_COM_MEDICAO.includes(contrato.modalidade_execucao)) {
+    if (!(await this.contratoAceitaMedicao(contrato))) {
       throw new BadRequestException('Contrato não suporta medições');
     }
 
@@ -6756,7 +6757,7 @@ export class MedicaoService {
       );
     }
 
-    if (!this.MODALIDADES_COM_MEDICAO.includes(contrato.modalidade_execucao)) {
+    if (!(await this.contratoAceitaMedicao(contrato))) {
       throw new BadRequestException(
         `Contrato ${contrato.numero_contrato} não suporta medições (modalidade: ${contrato.modalidade_execucao})`,
       );
@@ -6764,6 +6765,22 @@ export class MedicaoService {
 
     return contrato;
   }
+
+  /**
+   * Medição vale para as modalidades de medição e, em contrato por item e
+   * quantidade, quando há itens pagos por medição (itens-por-medicao.util).
+   */
+  private async contratoAceitaMedicao(contrato: Contrato): Promise<boolean> {
+    if (this.MODALIDADES_COM_MEDICAO.includes(contrato.modalidade_execucao)) return true;
+    return (
+      contrato.modalidade_execucao === ModalidadeExecucao.ITEM_QUANTIDADE &&
+      ItensPorMedicaoService.contratoTemItensPorMedicao(this.contratoRepository.manager, contrato.id)
+    );
+  }
+
+  /** Filtro SQL dos contratos com medição (alias `c`), para as listas. */
+  private readonly FILTRO_CONTRATO_COM_MEDICAO =
+    '(c.modalidade_execucao IN (:...modalidades) OR EXISTS (SELECT 1 FROM itens_contrato icm WHERE icm.contrato_id = c.id AND icm.pagamento_por_medicao = true))';
 
   private async buscarMedicaoCompleta(medicaoId: string): Promise<Medicao> {
     const medicao = await this.medicaoRepository.findOne({

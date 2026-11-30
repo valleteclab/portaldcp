@@ -574,6 +574,11 @@ export default function FornecedorContratoDetalhePage() {
   const isServicoContinuado = ['CONTINUADO', 'LICENCA'].includes(contrato?.modalidade_execucao || '');
   const usarItensCronograma = itensCronograma.length > 0;
   const temCronograma = etapas.length > 0 || itensCronograma.length > 0;
+  // Contrato de compras não tem medição — salvo os itens de serviço pagos por
+  // medição (contrato por item e quantidade com itens no cronograma)
+  const comprasSemMedicao =
+    contrato?.categoria === 'COMPRAS' &&
+    !(contrato?.modalidade_execucao === 'ITEM_QUANTIDADE' && itensCronograma.length > 0);
 
   // Modal Nova Medição
   const [modalNovaMedicao, setModalNovaMedicao] = useState(false);
@@ -877,7 +882,7 @@ export default function FornecedorContratoDetalhePage() {
 
     const executarAcao = async () => {
       if (acao === 'nova') {
-        if (contrato?.categoria === 'COMPRAS') {
+        if (comprasSemMedicao) {
           setModalComprasAviso(true);
           return;
         }
@@ -2302,7 +2307,7 @@ export default function FornecedorContratoDetalhePage() {
                   <FileText className="w-4 h-4" />Assistente IA
                 </Link>
               </Button>
-              <Button onClick={() => contrato?.categoria === 'COMPRAS' ? setModalComprasAviso(true) : abrirModalNovaMedicao()} className="gap-2 bg-blue-600 hover:bg-blue-700" disabled={!isServicoContinuado && !temCronograma && contrato?.categoria !== 'COMPRAS'}>
+              <Button onClick={() => comprasSemMedicao ? setModalComprasAviso(true) : abrirModalNovaMedicao()} className="gap-2 bg-blue-600 hover:bg-blue-700" disabled={!isServicoContinuado && !temCronograma && !comprasSemMedicao}>
                 <Plus className="w-4 h-4" />Abrir Medição do Mês
               </Button>
             </div>

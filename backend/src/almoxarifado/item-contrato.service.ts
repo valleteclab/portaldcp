@@ -108,6 +108,27 @@ export class ItemContratoService {
   async atualizar(id: string, dto: AtualizarItemContratoDto): Promise<ItemContrato> {
     const item = await this.findOne(id);
 
+    if (dto.unidade_medida !== undefined && dto.unidade_medida !== item.unidade_medida) {
+      if (Number(item.quantidade_entregue) > 0) {
+        throw new BadRequestException('A unidade não pode mudar depois de entrega registrada no item.');
+      }
+      if (item.pagamento_por_medicao) {
+        throw new BadRequestException('Item pago por medição: volte-o para ordem de fornecimento antes de mudar a unidade.');
+      }
+    }
+    // Item pago por medição tem espelho no cronograma — quantidade e preço não
+    // podem mudar só de um lado
+    if (
+      item.pagamento_por_medicao &&
+      ((dto.quantidade_contratada !== undefined && Number(dto.quantidade_contratada) !== Number(item.quantidade_contratada)) ||
+        (dto.valor_unitario !== undefined && Number(dto.valor_unitario) !== Number(item.valor_unitario)) ||
+        (dto.quantidade_ja_utilizada !== undefined && Number(dto.quantidade_ja_utilizada) !== Number(item.quantidade_entregue)))
+    ) {
+      throw new BadRequestException(
+        `O item ${item.numero_item} é pago por medição: quantidade e preço são os do cronograma. Volte-o para ordem de fornecimento antes de alterar.`,
+      );
+    }
+
     const { quantidade_contratada, quantidade_ja_utilizada, ...camposBase } = dto;
     Object.assign(item, camposBase);
 
@@ -130,6 +151,9 @@ export class ItemContratoService {
 
   async remover(id: string): Promise<void> {
     const item = await this.findOne(id);
+    if (item.pagamento_por_medicao) {
+      throw new BadRequestException('Item pago por medição: volte-o para ordem de fornecimento antes de remover.');
+    }
     
     // Não permite remover se já tem movimentação
     if (Number(item.quantidade_empenhada) > 0 || Number(item.quantidade_entregue) > 0) {
@@ -150,6 +174,10 @@ export class ItemContratoService {
     const itens = await this.findByContrato(contratoId);
     if (itens.length === 0) {
       return { removidos: 0 };
+    }
+
+    if (itens.some((i) => i.pagamento_por_medicao)) {
+      throw new BadRequestException('O contrato tem itens pagos por medição; volte-os para ordem de fornecimento antes de remover todos.');
     }
 
     const ids = itens.map((i) => i.id);
@@ -217,6 +245,9 @@ export class ItemContratoService {
 
       if (!item) {
         throw new NotFoundException('Item do contrato não encontrado');
+      }
+      if (item.pagamento_por_medicao) {
+        throw new BadRequestException(`O item ${item.numero_item} é pago por medição; o saldo está no cronograma do contrato.`);
       }
 
       // Calcula saldo disponível atual
@@ -380,6 +411,7 @@ export class ItemContratoService {
         'saldo_disponivel',
       )
       .where('item.contrato_id = :contratoId', { contratoId })
+      .andWhere('item.pagamento_por_medicao = false')
       .andWhere(
         '((item.quantidade_contratada - item.quantidade_empenhada) - item.quantidade_entregue) > 0',
       )

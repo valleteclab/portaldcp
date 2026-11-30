@@ -68,6 +68,8 @@ interface OrdemFornecimento {
   numero: string;
   tipo: string;
   status: string;
+  /** Passada para medição: a nota vai pela medição do contrato */
+  passada_para_medicao_em?: string | null;
   data_emissao: string;
   data_entrega_prevista?: string;
   data_envio?: string;
@@ -772,6 +774,15 @@ function OrdensList() {
         break;
     }
 
+    // Ordem passada para medição: a requisição virou a OS da medição; editar,
+    // cancelar e receber por aqui desencontrariam os dois lados
+    if (ordem.passada_para_medicao_em) {
+      acoes.editar = false;
+      acoes.cancelar = false;
+      acoes.excluir = false;
+      acoes.registrarRecebimento = false;
+    }
+
     return acoes;
   };
 
@@ -872,7 +883,14 @@ function OrdensList() {
                   const acoes = getAcoesDisponiveis(ordem);
                   return (
                     <TableRow key={ordem.id}>
-                      <TableCell className="font-medium">{ordem.numero}</TableCell>
+                      <TableCell className="font-medium">
+                        {ordem.numero}
+                        {ordem.passada_para_medicao_em && (
+                          <Badge variant="outline" className="ml-2 border-blue-200 bg-blue-50 text-blue-700 text-[10px]">
+                            Paga por medição
+                          </Badge>
+                        )}
+                      </TableCell>
                       <TableCell>{ordem.fornecedor?.razao_social || '-'}</TableCell>
                       <TableCell>{ordem.contrato?.numero_contrato || '-'}</TableCell>
                       <TableCell>{formatarData(ordem.data_emissao)}</TableCell>

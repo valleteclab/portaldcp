@@ -114,6 +114,11 @@ export class NotaFiscalFornecedorService {
     if (!statusPermitidos.includes(ordem.status)) {
       throw new BadRequestException(`Ordem com status ${ordem.status} não permite envio de NF`);
     }
+    if (ordem.passada_para_medicao_em) {
+      throw new BadRequestException(
+        `A ordem ${ordem.numero} passou a ser paga por medição. Envie a nota fiscal pela medição do contrato.`,
+      );
+    }
 
     // Com XML, o sistema lê número, valor e itens. Só com o PDF, o número e o
     // valor são os digitados e os itens são presumidos: o que falta entregar

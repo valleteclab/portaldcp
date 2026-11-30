@@ -66,6 +66,9 @@ interface Ordem {
   data_aceite_fornecedor: string | null
   orgao?: { id: string; nome: string; cidade?: string; uf?: string }
   contrato?: { numero_contrato: string }
+  contrato_id?: string | null
+  /** Ordem de serviço passada para medição: a nota vai pela medição do contrato */
+  passada_para_medicao_em?: string | null
   itens: Array<{
     numero_item: number
     descricao: string
@@ -383,8 +386,31 @@ export default function OrdemDetalheFornecedorPage() {
         </Card>
       </div>
 
+      {ordem.passada_para_medicao_em && (
+        <Card className="border-blue-200 bg-blue-50">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-blue-900">
+              <FileCode className="h-5 w-5" />
+              Nota fiscal pela medição
+            </CardTitle>
+            <CardDescription className="text-blue-900">
+              Esta ordem de serviço passou a ser paga por medição. Ela continua valendo, mas a nota fiscal é
+              enviada na medição do contrato, informando as quantidades executadas.
+            </CardDescription>
+          </CardHeader>
+          {ordem.contrato_id && (
+            <CardContent>
+              <Button asChild>
+                <Link href={`/fornecedor/contratos/${ordem.contrato_id}?tab=medicoes&acao=nova`}>Fazer a medição</Link>
+              </Button>
+            </CardContent>
+          )}
+        </Card>
+      )}
+
       {/* Upload Nota Fiscal - pré-análise no backend: valor NF > OF bloqueia; valor < OF permite com aviso */}
-      {(['ENVIADA', 'EM_ATENDIMENTO', 'ATENDIDA_PARCIAL'].includes(ordem.status) ||
+      {!ordem.passada_para_medicao_em &&
+        (['ENVIADA', 'EM_ATENDIMENTO', 'ATENDIDA_PARCIAL'].includes(ordem.status) ||
         nfsEnviadas.some((n: any) => n.status === 'RECUSADA')) && (
         <Card>
           <CardHeader>
