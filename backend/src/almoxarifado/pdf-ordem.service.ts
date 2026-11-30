@@ -53,6 +53,7 @@ export class PdfOrdemService {
     const dadosOrdem = {
       numero: ordem.numero,
       tipo: ordem.tipo,
+      paga_por_medicao: !!ordem.passada_para_medicao_em,
       data_emissao: ordem.data_emissao,
       descricao: ordem.descricao,
       local_entrega: ordem.local_entrega,
