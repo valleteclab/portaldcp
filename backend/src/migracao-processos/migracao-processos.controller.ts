@@ -11,6 +11,7 @@ import type { Ator } from '../auth/acesso/ator';
 import { ModuloSistema } from '../orgaos/enums/modulos.enum';
 import { Usuario } from '../usuarios/entities/usuario.entity';
 import { MigracaoProcessosService } from './migracao-processos.service';
+import { MigracaoContratosService } from './migracao-contratos.service';
 
 @Controller('migracao-processos')
 @RequireModule(ModuloSistema.MIGRACAO_PROCESSOS)
@@ -18,6 +19,7 @@ import { MigracaoProcessosService } from './migracao-processos.service';
 export class MigracaoProcessosController {
   constructor(
     private readonly servico: MigracaoProcessosService,
+    private readonly contratos: MigracaoContratosService,
     @InjectRepository(Usuario) private readonly usuarios: Repository<Usuario>,
   ) {}
 
@@ -56,5 +58,34 @@ export class MigracaoProcessosController {
   @Get('importacoes/:id')
   importacao(@Param('id', ParseUUIDPipe) id: string, @AtorAtual() ator: Ator) {
     return this.servico.importacao(id, this.orgao(ator));
+  }
+
+  // ── Contratos ───────────────────────────────────────────────────────
+
+  @Get('contratos/historico')
+  historicoContratos(@AtorAtual() ator: Ator) {
+    return this.contratos.historico(this.orgao(ator));
+  }
+
+  @Post('contratos/buscas')
+  iniciarBuscaContratos(@AtorAtual() ator: Ator, @Body() corpo: { cnpj?: string; ano?: number }) {
+    return this.contratos.iniciarBusca(this.orgao(ator), corpo ?? {});
+  }
+
+  @Get('contratos/buscas/:id')
+  buscaContratos(@Param('id', ParseUUIDPipe) id: string, @AtorAtual() ator: Ator) {
+    return this.contratos.busca(id, this.orgao(ator));
+  }
+
+  @Post('contratos/importacoes')
+  async iniciarImportacaoContratos(@AtorAtual() ator: Ator, @Body() corpo: { numeros_controle?: string[] }) {
+    const orgaoId = this.orgao(ator);
+    const u = ator.usuarioId ? await this.usuarios.findOne({ where: { id: ator.usuarioId } }) : null;
+    return this.contratos.iniciarImportacao(ator, orgaoId, u?.nome || 'Conta do órgão', corpo?.numeros_controle);
+  }
+
+  @Get('contratos/importacoes/:id')
+  importacaoContratos(@Param('id', ParseUUIDPipe) id: string, @AtorAtual() ator: Ator) {
+    return this.contratos.importacao(id, this.orgao(ator));
   }
 }

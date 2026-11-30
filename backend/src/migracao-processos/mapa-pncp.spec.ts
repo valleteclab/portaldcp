@@ -90,6 +90,7 @@ describe('migração de processos: tradução do PNCP', () => {
     expect(numeroProcessoDoPncp({ processo: 'PROCESSO ADMINISTRATIVO Nº 133/2026' })).toBe('133/2026');
     expect(numeroProcessoDoPncp({ processo: 'Processo Administrativo 041/2026' })).toBe('041/2026');
     expect(numeroProcessoDoPncp({ processo: 'PA 139/2026' })).toBe('139/2026');
+    expect(numeroProcessoDoPncp({ processo: 'PROCESSO ADMINISTARTIVO Nº 490/2026' })).toBe('490/2026'); // com o erro de digitação de lá
     expect(numeroProcessoDoPncp({ processo: '2026.017' })).toBe('2026.017');
     expect(numeroProcessoDoPncp({ processo: 'PAD-12/2026' })).toBe('PAD-12/2026');
   });
