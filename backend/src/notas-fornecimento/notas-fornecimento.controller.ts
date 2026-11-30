@@ -77,6 +77,22 @@ export class NotasFornecimentoController {
     res.send(buffer);
   }
 
+  /** Prévia do recebimento simples: itens da nota ligados aos da ordem, e o que impede (se algo). */
+  @Get(':id/recebimento')
+  previaRecebimento(@Param('id', ParseUUIDPipe) id: string, @Req() req: { user: JwtPayload }) {
+    return this.service.previaRecebimento(id, this.orgaoId(req.user));
+  }
+
+  /** Recebimento simples: o material chegou conforme a nota — cria, confere e aceita de uma vez. */
+  @Post(':id/receber')
+  async receber(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: { pares?: { produto_nf_index: number; item_contrato_id: string }[] },
+    @Req() req: { user: JwtPayload },
+  ) {
+    return this.service.receberMaterial(id, this.orgaoId(req.user), await this.ator(req.user), req.user.sub, body?.pares);
+  }
+
   @Post(':id/devolver')
   async devolver(@Param('id', ParseUUIDPipe) id: string, @Body() body: { motivo: string }, @Req() req: { user: JwtPayload }) {
     return this.service.devolver(id, this.orgaoId(req.user), body?.motivo, await this.ator(req.user));

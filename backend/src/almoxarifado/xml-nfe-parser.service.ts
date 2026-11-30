@@ -50,12 +50,12 @@ export class XmlNfeParserService {
     const total = infNFe.total || {};
     const icmsTot = total.ICMSTot || {};
 
-    let chaveAcesso = '';
-    if (nfeProc.protNFe?.infProt?.chNFe) {
-      chaveAcesso = String(nfeProc.protNFe.infProt.chNFe);
-    } else if (infNFe['@_Id']) {
-      chaveAcesso = String(infNFe['@_Id']).replace(/^NFe/, '');
-    }
+    // A chave tem 44 dígitos: lida como valor de tag vira número e perde a
+    // precisão ("2.9e+43"). Vem do texto do XML — do protocolo ou do Id da infNFe.
+    const chaveAcesso =
+      xmlContent.match(/<chNFe>\s*(\d{44})\s*<\/chNFe>/)?.[1] ??
+      xmlContent.match(/Id\s*=\s*["']NFe(\d{44})["']/)?.[1] ??
+      String(infNFe['@_Id'] ?? '').replace(/^NFe/, '');
 
     const header: NfeHeader = {
       numero: String(ide.nNF || ''),

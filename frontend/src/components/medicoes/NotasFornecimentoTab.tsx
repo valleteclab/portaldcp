@@ -22,7 +22,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
 import {
-  Archive, CheckCircle, Eye, FileText, Loader2, PenLine, Plus, Printer, RotateCcw, Search, Send, Trash2, X,
+  Archive, CheckCircle, Eye, FileText, Loader2, PackageCheck, PenLine, Plus, Printer, RotateCcw, Search, Send, Trash2, X,
 } from 'lucide-react'
 import { API_URL, authFetch } from '@/lib/api'
 import { toast } from 'sonner'
@@ -53,6 +53,16 @@ export interface NotaFornecimento {
   pode_devolver: boolean
   itens?: Array<{ descricao: string; unidade: string; quantidade: number; valor_unitario: number; valor_total: number }>
   historico?: Array<{ data: string; tipo: string; descricao: string; usuario: string }>
+}
+/** Recebimento simples: o que a API propõe antes de dar entrada no material. */
+interface ProdutoPrevia { indice: number; descricao: string; unidade: string; quantidade: number; valor_unitario: number; valor_total: number; item_contrato_id: string | null; criterio: string | null }
+interface ItemOrdemPrevia { item_contrato_id: string; descricao: string; unidade_medida: string; tipo_item: string; pendente: number; valor_unitario: number }
+interface PreviaRecebimento {
+  pode: boolean
+  impedimento: string | null
+  recebimento_em_andamento: { numero: string; itens: { descricao: string; unidade: string; quantidade: number; valor_total: number }[] } | null
+  produtos: ProdutoPrevia[]
+  itens_ordem: ItemOrdemPrevia[]
 }
 interface UsuarioOrgao { id: string; nome: string; cargo: string | null; fiscal: boolean; tem_whatsapp?: boolean }
 interface LinhaSignatario { tipo: 'interno' | 'externo'; usuario_id: string; nome: string; email: string; cpf_cnpj: string; telefone: string; papel: string }
@@ -105,6 +115,10 @@ export default function NotasFornecimentoTab({ destino, onContagem }: { destino:
   const [assinar, setAssinar] = useState<NotaFornecimento | null>(null)
   const [linhas, setLinhas] = useState<LinhaSignatario[]>([linhaVazia()])
   const [usuarios, setUsuarios] = useState<UsuarioOrgao[]>([])
+  // Receber material: a prévia da API e o item da ordem escolhido para cada produto da nota
+  const [receber, setReceber] = useState<NotaFornecimento | null>(null)
+  const [previa, setPrevia] = useState<PreviaRecebimento | null>(null)
+  const [pares, setPares] = useState<Record<number, string>>({})
 
   const carregar = useCallback(async () => {
     try {
@@ -254,6 +268,31 @@ export default function NotasFornecimentoTab({ destino, onContagem }: { destino:
       if (!res.ok) { toast.error(await mensagemDeErro(res, 'Não foi possível marcar o envio')); return }
       atualizar(await res.json())
       toast.success('Nota marcada como enviada à contabilidade.')
+    } finally { setOcupado(null) }
+  }
+
+  const abrirReceber = async (n: NotaFornecimento) => {
+    setReceber(n); setPrevia(null); setPares({})
+    const res = await authFetch(`${BASE}/${n.id}/recebimento`)
+    if (!res.ok) { toast.error(await mensagemDeErro(res, 'Não foi possível preparar o recebimento')); setReceber(null); return }
+    const p: PreviaRecebimento = await res.json()
+    setPrevia(p)
+    setPares(Object.fromEntries(p.produtos.filter((x) => x.item_contrato_id).map((x) => [x.indice, x.item_contrato_id as string])))
+  }
+  /** Todos os produtos da nota com um item da ordem, e nenhum item repetido. */
+  const paresCompletos = !!previa && (!!previa.recebimento_em_andamento || (
+    previa.produtos.every((x) => !!pares[x.indice]) && new Set(Object.values(pares).filter(Boolean)).size === previa.produtos.length
+  ))
+  const confirmarRecebimento = async () => {
+    if (!receber || !previa?.pode || !paresCompletos) return
+    setOcupado(`rec-${receber.id}`)
+    try {
+      const corpo = previa.recebimento_em_andamento ? {} : { pares: previa.produtos.map((x) => ({ produto_nf_index: x.indice, item_contrato_id: pares[x.indice] })) }
+      const res = await authFetch(`${BASE}/${receber.id}/receber`, { method: 'POST', body: JSON.stringify(corpo) })
+      if (!res.ok) { toast.error(await mensagemDeErro(res, 'Não foi possível registrar o recebimento')); return }
+      atualizar(await res.json())
+      setReceber(null)
+      toast.success('Material recebido. A nota já pode seguir para a contabilidade.')
     } finally { setOcupado(null) }
   }
 
@@ -455,6 +494,11 @@ export default function NotasFornecimentoTab({ destino, onContagem }: { destino:
                   {podeAssinar(aberta) && (
                     <Button variant="outline" onClick={() => abrirAssinar(aberta)}><PenLine className="w-4 h-4 mr-1.5" />Colher assinaturas</Button>
                   )}
+                  {aberta.status !== 'RECUSADA' && !aberta.recebimento.aceito && (
+                    <Button className="bg-green-600 hover:bg-green-700" onClick={() => abrirReceber(aberta)}>
+                      <PackageCheck className="w-4 h-4 mr-1.5" />Receber material
+                    </Button>
+                  )}
                   {aberta.status !== 'RECUSADA' && !aberta.contabilidade && (
                     <Button className="bg-blue-600 hover:bg-blue-700" disabled={!aberta.recebimento.aceito || ocupado === `cont-${aberta.id}`}
                       title={aberta.recebimento.aceito ? '' : 'Disponível depois que o material for aceito no recebimento'}
@@ -465,10 +509,92 @@ export default function NotasFornecimentoTab({ destino, onContagem }: { destino:
                 </div>
               </DialogFooter>
               {aberta.status !== 'RECUSADA' && !aberta.contabilidade && !aberta.recebimento.aceito && (
-                <p className="text-xs text-gray-500 text-right -mt-2">O envio à contabilidade fica disponível depois que o material for aceito no recebimento.</p>
+                <p className="text-xs text-gray-500 text-right -mt-2">O envio à contabilidade fica disponível depois do recebimento do material. Se chegou conforme a nota, use “Receber material”.</p>
               )}
             </>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ============ RECEBER MATERIAL (recebimento simples) ============ */}
+      <Dialog open={!!receber} onOpenChange={(o) => { if (!o) setReceber(null) }}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Receber material</DialogTitle>
+            <DialogDescription>
+              Nota {receber?.numero || 's/n'}{receber?.ordem?.numero ? ` · ${receber.ordem.numero}` : ''}. Use quando o material chegou conforme a nota: o sistema registra o recebimento com todos os itens e dá a entrada, como na tela Recebimentos.
+            </DialogDescription>
+          </DialogHeader>
+          {!previa ? (
+            <div className="flex justify-center py-8"><Loader2 className="w-6 h-6 animate-spin text-gray-400" /></div>
+          ) : !previa.pode ? (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{previa.impedimento}</p>
+          ) : previa.recebimento_em_andamento ? (
+            <div className="space-y-2 text-sm">
+              <p>O recebimento <b>{previa.recebimento_em_andamento.numero}</b> já foi iniciado em Recebimentos. Confirmando, ele é concluído com estes itens:</p>
+              <ul className="list-disc pl-5">
+                {previa.recebimento_em_andamento.itens.map((i, k) => (
+                  <li key={k}>{i.descricao} — {Number(i.quantidade).toLocaleString('pt-BR')} {i.unidade} · {moeda(i.valor_total)}</li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="rounded-lg border overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Item da nota</TableHead>
+                      <TableHead className="text-right">Qtd.</TableHead>
+                      <TableHead className="text-right">Total</TableHead>
+                      <TableHead>Item da ordem de fornecimento</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {previa.produtos.map((x) => {
+                      const repetido = !!pares[x.indice] && Object.entries(pares).some(([k, v]) => Number(k) !== x.indice && v === pares[x.indice])
+                      const escolhido = previa.itens_ordem.find((i) => i.item_contrato_id === pares[x.indice])
+                      return (
+                        <TableRow key={x.indice}>
+                          <TableCell className="text-sm">{x.descricao}</TableCell>
+                          <TableCell className="text-right text-sm whitespace-nowrap">{Number(x.quantidade).toLocaleString('pt-BR')} {x.unidade}</TableCell>
+                          <TableCell className="text-right text-sm whitespace-nowrap">{moeda(x.valor_total)}</TableCell>
+                          <TableCell>
+                            <select aria-label={`Item da ordem para ${x.descricao}`} value={pares[x.indice] || ''}
+                              onChange={(e) => setPares((p) => ({ ...p, [x.indice]: e.target.value }))}
+                              className={`w-full rounded-md border px-2 py-1.5 text-sm ${!pares[x.indice] || repetido ? 'border-amber-400 bg-amber-50' : 'border-gray-300'}`}>
+                              <option value="">Escolha o item da ordem…</option>
+                              {previa.itens_ordem.map((i) => (
+                                <option key={i.item_contrato_id} value={i.item_contrato_id}>
+                                  {i.descricao} — falta {Number(i.pendente).toLocaleString('pt-BR')} {i.unidade_medida}
+                                </option>
+                              ))}
+                            </select>
+                            {repetido && <p className="text-xs text-amber-700 mt-1">Este item da ordem já foi usado em outro produto da nota.</p>}
+                            {escolhido && x.quantidade > escolhido.pendente + 0.0005 && (
+                              <p className="text-xs text-red-600 mt-1">A nota traz mais do que falta entregar deste item. Devolva a nota ao fornecedor.</p>
+                            )}
+                            {escolhido?.tipo_item === 'PERMANENTE' && <p className="text-xs text-red-600 mt-1">Bem permanente: o aceite é feito na tela Recebimentos.</p>}
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+              {!paresCompletos && <p className="text-xs text-amber-700">Indique o item da ordem de cada produto da nota para continuar.</p>}
+              <p className="text-xs text-gray-500">
+                Se faltou item, veio quantidade diferente ou material errado, não confirme: faça a conferência na tela Recebimentos ou devolva a nota ao fornecedor.
+              </p>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setReceber(null)}>Cancelar</Button>
+            <Button className="bg-green-600 hover:bg-green-700" disabled={!previa?.pode || !paresCompletos || !!ocupado} onClick={confirmarRecebimento}>
+              {ocupado?.startsWith('rec-') ? <Loader2 className="w-4 h-4 mr-1.5 animate-spin" /> : <PackageCheck className="w-4 h-4 mr-1.5" />}
+              Confirmo que o material chegou conforme a nota
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
