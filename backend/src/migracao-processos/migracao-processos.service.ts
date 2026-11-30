@@ -27,6 +27,7 @@ import { FornecedoresService } from '../fornecedores/fornecedores.service';
 import { MigracaoProcessoImportado } from './migracao-processo.entity';
 import { ArquivoPncp, ContratacaoPncp, PncpConsultaClient } from './pncp-consulta.client';
 import { gerarExtratoPncpPdf } from './extrato-pncp-pdf';
+import { ProcessoExistente, Suspeita, processoParecido } from './duplicidade';
 import { ehZip, pdfsDoZip } from './ler-zip';
 import {
   ItemPncp, MODALIDADES_PNCP, ResultadoPncp, criterioDoPncp, dispensaComLances, fundamentoDoPncp, itemParaCriar, lerNumeroControle,
@@ -56,6 +57,8 @@ export interface LinhaContratacao {
   importavel: boolean;
   motivo: string | null;
   ja_importado: { licitacao_id: string; numero_processo: string } | null;
+  /** Processo cadastrado à mão que parece ser este (só entra se a pessoa confirmar). */
+  possivel_duplicado: Suspeita | null;
 }
 
 interface TrabalhoBusca {
@@ -153,6 +156,29 @@ export class MigracaoProcessosService {
     return new Map(lista.filter((l) => ok.has(l.licitacao_id)).map((l) => [l.numero_controle_pncp, l]));
   }
 
+  /** Processos do órgão que NÃO vieram da migração (cadastrados à mão ou feitos no sistema). */
+  private async processosCadastrados(orgaoId: string): Promise<ProcessoExistente[]> {
+    return this.ds.query(
+      `SELECT l.id::text AS id, l.numero_processo, l.numero_edital, l.modalidade::text AS modalidade, l.numero_controle_pncp
+         FROM licitacoes l
+        WHERE l.orgao_id::text = $1
+          AND NOT EXISTS (SELECT 1 FROM migracao_processos_importados m WHERE m.licitacao_id::text = l.id::text)`,
+      [orgaoId],
+    );
+  }
+
+  private suspeita(c: ContratacaoPncp, existentes: ProcessoExistente[]): Suspeita | null {
+    return processoParecido(
+      { numeroControle: c.numeroControlePNCP, processo: c.processo ?? null, numeroCompra: c.numeroCompra ?? null, ano: Number(c.anoCompra), modalidade: modalidadeDoPncp(c.modalidadeId) },
+      existentes,
+    );
+  }
+
+  /** Processo já cadastrado à mão que parece ser esta contratação do PNCP (ou null). */
+  async processoExistenteParecido(orgaoId: string, c: ContratacaoPncp): Promise<Suspeita | null> {
+    return this.suspeita(c, await this.processosCadastrados(orgaoId));
+  }
+
   // ── Busca ─────────────────────────────────────────────────────────────
 
   /** Começa a busca das contratações do ano (uma consulta por modalidade) e devolve o trabalho para acompanhar. */
@@ -175,12 +201,13 @@ export class MigracaoProcessosService {
 
   private async executarBusca(t: TrabalhoBusca, modalidades: Array<{ id: number; nome: string }>) {
     const fila = [...modalidades];
+    const existentes = await this.processosCadastrados(t.orgao_id);
     const operario = async () => {
       for (let m = fila.shift(); m; m = fila.shift()) {
         try {
           const lista = await this.pncp.contratacoesDoAno(t.cnpj, t.ano, m.id);
           const ja = await this.importadas(t.orgao_id, lista.map((c) => c.numeroControlePNCP));
-          t.linhas.push(...lista.map((c) => this.linha(c, ja)));
+          t.linhas.push(...lista.map((c) => this.linha(c, ja, existentes)));
         } catch (e) {
           t.falhas.push(`${m.nome}: ${mensagemDe(e)}`);
         }
@@ -192,7 +219,7 @@ export class MigracaoProcessosService {
     t.status = 'CONCLUIDA';
   }
 
-  private linha(c: ContratacaoPncp, ja: Map<string, MigracaoProcessoImportado>): LinhaContratacao {
+  private linha(c: ContratacaoPncp, ja: Map<string, MigracaoProcessoImportado>, existentes: ProcessoExistente[]): LinhaContratacao {
     const ref = lerNumeroControle(c.numeroControlePNCP);
     const s = situacaoParaImportar(c);
     const feito = ja.get(c.numeroControlePNCP);
@@ -214,6 +241,7 @@ export class MigracaoProcessosService {
       importavel: s.importavel && !!ref && !feito,
       motivo: feito ? 'Já importada.' : !ref ? 'Número de controle fora do padrão.' : s.motivo,
       ja_importado: feito ? { licitacao_id: feito.licitacao_id, numero_processo: feito.numero_processo } : null,
+      possivel_duplicado: feito ? null : this.suspeita(c, existentes),
     };
   }
 
@@ -227,7 +255,8 @@ export class MigracaoProcessosService {
 
   // ── Importação ────────────────────────────────────────────────────────
 
-  async iniciarImportacao(ator: Ator, orgaoId: string, nomeDeQuem: string, controles: unknown) {
+  async iniciarImportacao(ator: Ator, orgaoId: string, nomeDeQuem: string, controles: unknown, confirmados?: unknown) {
+    const liberados = new Set((Array.isArray(confirmados) ? confirmados : []).map((c) => String(c ?? '').trim()));
     this.limpar();
     const lista = [...new Set((Array.isArray(controles) ? controles : []).map((c) => String(c ?? '').trim()).filter(Boolean))];
     if (!lista.length) throw new BadRequestException('Escolha ao menos uma contratação para importar.');
@@ -246,7 +275,7 @@ export class MigracaoProcessosService {
       for (const item of t.itens) {
         item.status = 'IMPORTANDO';
         try {
-          const r = await this.importarUma(ator, orgaoId, nomeDeQuem, item.numero_controle);
+          const r = await this.importarUma(ator, orgaoId, nomeDeQuem, item.numero_controle, { permitirDuplicado: liberados.has(item.numero_controle) });
           Object.assign(item, { status: 'IMPORTADO', licitacao_id: r.licitacao_id, numero_processo: r.numero_processo, resumo: r.resumo, mensagem: null });
         } catch (e) {
           item.status = 'FALHOU';
@@ -364,7 +393,7 @@ export class MigracaoProcessosService {
   }
 
   /** Importa UMA contratação. Erro aqui = nada foi criado (ou o processo foi criado e o resto vira aviso). */
-  async importarUma(ator: Ator, orgaoId: string, nomeDeQuem: string, numeroControle: string) {
+  async importarUma(ator: Ator, orgaoId: string, nomeDeQuem: string, numeroControle: string, opcoes: { permitirDuplicado?: boolean } = {}) {
     const ref = lerNumeroControle(numeroControle);
     if (!ref) throw new BadRequestException('Número de controle do PNCP inválido.');
     if ((await this.importadas(orgaoId, [numeroControle])).has(numeroControle)) throw new BadRequestException('Esta contratação já foi importada neste órgão.');
@@ -374,6 +403,12 @@ export class MigracaoProcessosService {
     const s = situacaoParaImportar(c);
     const modalidade = modalidadeDoPncp(c.modalidadeId);
     if (!s.importavel || !modalidade) throw new BadRequestException(s.motivo || 'Contratação não importável.');
+
+    // Já cadastrado à mão? Só entra de novo se quem importa confirmou
+    const parecido = await this.processoExistenteParecido(orgaoId, c);
+    if (parecido && !opcoes.permitirDuplicado) {
+      throw new BadRequestException(`Parece já estar cadastrado: processo ${parecido.numero}. ${parecido.motivo} Para importar mesmo assim, marque e confirme.`);
+    }
 
     const itensPncp = await this.pncp.itens(ref.cnpj, ref.ano, ref.sequencial);
     if (!itensPncp.length) throw new BadRequestException('A contratação não tem itens publicados no PNCP.');

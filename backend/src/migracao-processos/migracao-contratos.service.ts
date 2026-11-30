@@ -30,6 +30,7 @@ import { MigracaoContratoImportado } from './migracao-contrato.entity';
 import { MAX_IMPORTAR_POR_VEZ, MigracaoProcessosService } from './migracao-processos.service';
 import { ContratoPncp, PncpConsultaClient, TermoContratoPncp } from './pncp-consulta.client';
 import { ehZip, pdfsDoZip } from './ler-zip';
+import { ContratoExistente, Suspeita, contratoParecido } from './duplicidade';
 import { lerNumeroControle } from './mapa-pncp';
 import {
   ItemDoContratoMigrado, ItemVencido, itensDoCronogramaMigrado, categoriaDoContratoPncp, contratoParaImportar, itensDoContratoMigrado, lerNumeroControleContrato, modalidadeExecucaoDaCategoria,
@@ -59,6 +60,8 @@ export interface LinhaContrato {
   importavel: boolean;
   motivo: string | null;
   ja_importado: { contrato_id: string; numero_contrato: string } | null;
+  /** Contrato cadastrado à mão que parece ser este (só entra se a pessoa confirmar). */
+  possivel_duplicado: Suspeita | null;
 }
 
 interface Busca {
@@ -140,6 +143,26 @@ export class MigracaoContratosService {
     return new Map(lista.filter((l) => ok.has(l.contrato_id)).map((l) => [l.numero_controle_pncp, l]));
   }
 
+  /** Contratos do órgão que NÃO vieram da migração. */
+  private async contratosCadastrados(orgaoId: string): Promise<ContratoExistente[]> {
+    return (
+      await this.ds.query(
+        `SELECT c.id::text AS id, c.numero_contrato, c.fornecedor_cnpj AS fornecedor_documento, c.valor_inicial, c.data_assinatura::text AS data_assinatura, c.numero_controle_pncp
+           FROM contratos c
+          WHERE c.orgao_id::text = $1 AND c.status::text <> 'CANCELADO'
+            AND NOT EXISTS (SELECT 1 FROM migracao_contratos_importados m WHERE m.contrato_id = c.id::text)`,
+        [orgaoId],
+      )
+    ).map((c: any) => ({ ...c, fornecedor_documento: String(c.fornecedor_documento ?? ''), valor_inicial: Number(c.valor_inicial), data_assinatura: dia(c.data_assinatura) }));
+  }
+
+  private suspeita(c: ContratoPncp, existentes: ContratoExistente[]): Suspeita | null {
+    return contratoParecido(
+      { numeroControle: c.numeroControlePNCP, numero: numeroDoContratoPncp(c), fornecedorDocumento: soDigitos(c.niFornecedor), valor: Number(c.valorInicial) || Number(c.valorGlobal) || 0, assinatura: dia(c.dataAssinatura), ano: Number(c.anoContrato) },
+      existentes,
+    );
+  }
+
   // ── Busca ─────────────────────────────────────────────────────────────
 
   async iniciarBusca(orgaoId: string, corpo: { cnpj?: string; ano?: number | string }) {
@@ -156,8 +179,9 @@ export class MigracaoContratosService {
         const lista = await this.pncp.contratosDoAno(cnpj, ano, (n) => (t.lidos = n));
         const ja = await this.importados(orgaoId, lista.map((c) => c.numeroControlePNCP));
         const hoje = hojeBr();
+        const existentes = await this.contratosCadastrados(orgaoId);
         const linhas: LinhaContrato[] = [];
-        for (const c of lista) linhas.push(await this.linha(orgaoId, c, ja, hoje));
+        for (const c of lista) linhas.push(await this.linha(orgaoId, c, ja, hoje, existentes));
         t.linhas = linhas.sort((a, b) => String(b.assinatura ?? '').localeCompare(String(a.assinatura ?? '')));
       } catch (e) {
         t.falha = mensagemDe(e);
@@ -167,7 +191,7 @@ export class MigracaoContratosService {
     return this.estadoBusca(t);
   }
 
-  private async linha(orgaoId: string, c: ContratoPncp, ja: Map<string, MigracaoContratoImportado>, hoje: string): Promise<LinhaContrato> {
+  private async linha(orgaoId: string, c: ContratoPncp, ja: Map<string, MigracaoContratoImportado>, hoje: string, existentes: ContratoExistente[]): Promise<LinhaContrato> {
     const ref = lerNumeroControleContrato(c.numeroControlePNCP);
     const s = contratoParaImportar(c);
     const feito = ja.get(c.numeroControlePNCP);
@@ -194,6 +218,7 @@ export class MigracaoContratosService {
       importavel: s.importavel && !!ref && !feito,
       motivo: feito ? 'Já importado.' : !ref ? 'Número de controle fora do padrão.' : s.motivo,
       ja_importado: feito ? { contrato_id: feito.contrato_id, numero_contrato: feito.numero_contrato } : null,
+      possivel_duplicado: feito ? null : this.suspeita(c, existentes),
     };
   }
 
@@ -207,7 +232,8 @@ export class MigracaoContratosService {
 
   // ── Importação ────────────────────────────────────────────────────────
 
-  async iniciarImportacao(ator: Ator, orgaoId: string, nomeDeQuem: string, controles: unknown) {
+  async iniciarImportacao(ator: Ator, orgaoId: string, nomeDeQuem: string, controles: unknown, confirmados?: unknown) {
+    const liberados = new Set((Array.isArray(confirmados) ? confirmados : []).map((c) => String(c ?? '').trim()));
     this.limpar();
     const lista = [...new Set((Array.isArray(controles) ? controles : []).map((c) => String(c ?? '').trim()).filter(Boolean))];
     if (!lista.length) throw new BadRequestException('Escolha ao menos um contrato para importar.');
@@ -226,7 +252,7 @@ export class MigracaoContratosService {
       for (const item of t.itens) {
         item.status = 'IMPORTANDO';
         try {
-          const r = await this.importarUm(ator, orgaoId, nomeDeQuem, item.numero_controle);
+          const r = await this.importarUm(ator, orgaoId, nomeDeQuem, item.numero_controle, { permitirDuplicado: liberados.has(item.numero_controle) });
           Object.assign(item, { status: 'IMPORTADO', contrato_id: r.contrato_id, numero_contrato: r.numero_contrato, resumo: r.resumo });
         } catch (e) {
           item.status = 'FALHOU';
@@ -272,7 +298,7 @@ export class MigracaoContratosService {
     return pdfs;
   }
 
-  async importarUm(ator: Ator, orgaoId: string, nomeDeQuem: string, numeroControle: string) {
+  async importarUm(ator: Ator, orgaoId: string, nomeDeQuem: string, numeroControle: string, opcoes: { permitirDuplicado?: boolean } = {}) {
     const ref = lerNumeroControleContrato(numeroControle);
     if (!ref) throw new BadRequestException('Número de controle de contrato inválido.');
     if ((await this.importados(orgaoId, [numeroControle])).has(numeroControle)) throw new BadRequestException('Este contrato já foi importado neste órgão.');
@@ -285,23 +311,33 @@ export class MigracaoContratosService {
     if (c.receita) avisos.push('O PNCP marca este contrato como de RECEITA (o órgão recebe). Costuma ser erro de preenchimento; confira se é mesmo uma contratação.');
     const numero = numeroDoContratoPncp(c);
     const doc = soDigitos(c.niFornecedor);
-    // Mesmo número para o mesmo contratado já cadastrado à mão: não duplica
-    const [repetido] = await this.ds.query(
-      `SELECT id::text AS id FROM contratos WHERE orgao_id::text = $1 AND numero_contrato = $2 AND regexp_replace(fornecedor_cnpj, '\\D', '', 'g') = $3 LIMIT 1`,
-      [orgaoId, numero, doc],
-    );
-    if (repetido) throw new BadRequestException(`Já existe no órgão o contrato nº ${numero} com este contratado.`);
+    // Já cadastrado à mão? Só entra de novo se quem importa confirmou
+    const parecido = this.suspeita(c, await this.contratosCadastrados(orgaoId));
+    if (parecido && !opcoes.permitirDuplicado) {
+      throw new BadRequestException(`Parece já estar cadastrado: contrato ${parecido.numero}. ${parecido.motivo} Para importar mesmo assim, marque e confirme.`);
+    }
 
     // Processo de origem: o já importado, ou importa agora
     let licitacaoId: string | null = null;
     let numeroProcesso: string | null = null;
+    let processoDoOrgao = false; // cadastrado à mão: o órgão conduz; a migração não pratica ato nele
     const compra = c.numeroControlePncpCompra && lerNumeroControle(c.numeroControlePncpCompra) ? String(c.numeroControlePncpCompra) : null;
     if (compra) {
       let p = await this.processos.processoImportado(orgaoId, compra);
       if (!p) {
         try {
-          const r = await this.processos.importarUma(ator, orgaoId, nomeDeQuem, compra);
-          p = { licitacao_id: r.licitacao_id, numero_processo: r.numero_processo };
+          // O processo pode ter sido cadastrado à mão: liga a ele em vez de importar outro
+          const refCompra = lerNumeroControle(compra)!;
+          const contratacao = await this.pncp.contratacao(refCompra.cnpj, refCompra.ano, refCompra.sequencial);
+          const existente = contratacao ? await this.processos.processoExistenteParecido(orgaoId, contratacao) : null;
+          if (existente) {
+            p = { licitacao_id: existente.id, numero_processo: existente.numero };
+            processoDoOrgao = true;
+            avisos.push(`O processo de origem não foi importado de novo: o contrato foi ligado ao processo ${existente.numero}, já cadastrado. ${existente.motivo}`);
+          } else {
+            const r = await this.processos.importarUma(ator, orgaoId, nomeDeQuem, compra);
+            p = { licitacao_id: r.licitacao_id, numero_processo: r.numero_processo };
+          }
         } catch (e) {
           avisos.push(`O processo de origem (${compra}) não foi importado: ${mensagemDe(e).slice(0, 200)} O contrato entrou sem vínculo com processo.`);
         }
@@ -440,7 +476,7 @@ export class MigracaoContratosService {
 
     // Contrato assinado = processo homologado. Com o contrato já ligado, a homologação não gera outro.
     let faseProcesso: string | null = lic?.fase ?? null;
-    if (licitacaoId && lic?.fase === 'ADJUDICACAO') {
+    if (licitacaoId && !processoDoOrgao && lic?.fase === 'ADJUDICACAO') {
       try {
         await this.resultado.homologar(licitacaoId, ator, { usuarioNome: nomeDeQuem, motivo: 'Processo migrado: contrato já assinado e publicado no PNCP.' });
       } catch (e) {
@@ -449,7 +485,7 @@ export class MigracaoContratosService {
       faseProcesso = (await this.ds.query(`SELECT fase::text AS fase FROM licitacoes WHERE id = $1`, [licitacaoId]))[0]?.fase ?? faseProcesso;
     }
 
-    if (licitacaoId && faseProcesso && !['ADJUDICACAO', 'HOMOLOGACAO'].includes(faseProcesso)) {
+    if (licitacaoId && !processoDoOrgao && faseProcesso && !['ADJUDICACAO', 'HOMOLOGACAO'].includes(faseProcesso)) {
       avisos.push('O PNCP não tem o resultado (vencedor por item) desta licitação; o processo de origem ficou sem resultado. Registre em Mais ações › Registrar resultado externo, se quiser fechá-lo.');
     }
 
