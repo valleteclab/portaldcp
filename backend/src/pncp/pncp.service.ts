@@ -410,7 +410,11 @@ export class PncpService implements OnModuleInit {
         : error.response?.status
           ? `HTTP ${error.response.status}`
           : error.message?.slice(0, 80) || 'erro desconhecido';
-      throw new HttpException(`Falha na autenticação PNCP (${detalhe})`, HttpStatus.UNAUTHORIZED);
+      // 502, não 401: quem falhou foi o PNCP (credencial da plataforma ou rede), não a
+      // sessão de quem chamou. Com 401 o painel admin entendia "sessão expirada" e
+      // devolvia o administrador ao login — e, como esta consulta roda na primeira
+      // tela do admin, ninguém entrava enquanto o PNCP recusasse o login.
+      throw new HttpException(`Falha na autenticação PNCP (${detalhe})`, HttpStatus.BAD_GATEWAY);
     }
   }
 
@@ -1175,7 +1179,7 @@ export class PncpService implements OnModuleInit {
         this.tokenExpiration = null;
         throw new HttpException(
           `Erro de autenticação com o PNCP. Token inválido ou expirado. Tente novamente.`,
-          HttpStatus.UNAUTHORIZED
+          HttpStatus.BAD_GATEWAY // do PNCP, não da sessão de quem chamou
         );
       }
 
