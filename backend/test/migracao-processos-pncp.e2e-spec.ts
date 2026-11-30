@@ -132,7 +132,7 @@ describe('Migração de processos (PNCP em lote)', () => {
 
     const [l] = await ctx.dataSource.query(
       `SELECT orgao_id::text AS orgao_id, numero_processo, modalidade, fase, selecao_externa, plataforma_externa, link_pncp, objeto FROM licitacoes WHERE id = $1`, [licitacaoId]);
-    expect(l).toMatchObject({ orgao_id: A.id, numero_processo: 'PA 7/2025', modalidade: 'PREGAO_ELETRONICO', selecao_externa: true, plataforma_externa: 'plataforma-exemplo.com.br' });
+    expect(l).toMatchObject({ orgao_id: A.id, numero_processo: '7/2025', modalidade: 'PREGAO_ELETRONICO', selecao_externa: true, plataforma_externa: 'plataforma-exemplo.com.br' });
     expect(l.link_pncp).toBe(`https://pncp.gov.br/app/editais/${CNPJ}/2025/7`);
     expect(l.fase).toBe('ADJUDICACAO');
 
@@ -165,7 +165,7 @@ describe('Migração de processos (PNCP em lote)', () => {
     const b = await http().post('/api/migracao-processos/buscas').set(bearer(A.token)).send({ cnpj: CNPJ, ano: 2025, modalidades: [6] }).expect(201);
     const busca: any = await ate(`/api/migracao-processos/buscas/${b.body.id}`, A.token);
     const linha = busca.linhas.find((x: any) => x.numero_controle === CTRL(7));
-    expect(linha).toMatchObject({ importavel: false, ja_importado: { licitacao_id: licitacaoId, numero_processo: 'PA 7/2025' } });
+    expect(linha).toMatchObject({ importavel: false, ja_importado: { licitacao_id: licitacaoId, numero_processo: '7/2025' } });
     // o outro órgão ainda pode importar a mesma contratação para si
     const outro = await http().post('/api/migracao-processos/buscas').set(bearer(B.token)).send({ cnpj: CNPJ, ano: 2025, modalidades: [6] }).expect(201);
     const buscaB: any = await ate(`/api/migracao-processos/buscas/${outro.body.id}`, B.token);

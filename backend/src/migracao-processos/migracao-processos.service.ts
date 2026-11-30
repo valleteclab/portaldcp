@@ -27,13 +27,14 @@ import { FornecedoresService } from '../fornecedores/fornecedores.service';
 import { MigracaoProcessoImportado } from './migracao-processo.entity';
 import { ArquivoPncp, ContratacaoPncp, PncpConsultaClient } from './pncp-consulta.client';
 import { gerarExtratoPncpPdf } from './extrato-pncp-pdf';
+import { ehZip, pdfsDoZip } from './ler-zip';
 import {
   ItemPncp, MODALIDADES_PNCP, ResultadoPncp, criterioDoPncp, dispensaComLances, fundamentoDoPncp, itemParaCriar, lerNumeroControle,
   modalidadeDoPncp, modoDisputaDoPncp, numeroProcessoDoPncp, pecaDoDocumentoPncp, situacaoParaImportar, tipoContratacaoDoPncp, vencedorDoItem,
 } from './mapa-pncp';
 
 export const MAX_IMPORTAR_POR_VEZ = 60;
-const MAX_ARQUIVOS_POR_PROCESSO = 12;
+const MAX_ARQUIVOS_POR_PROCESSO = 20;
 const VALIDADE_TRABALHO_MS = 6 * 3600_000;
 
 export interface LinhaContratacao {
@@ -43,6 +44,8 @@ export interface LinhaContratacao {
   numero_compra: string;
   ano: number;
   processo: string;
+  /** Unidade compradora (prefeitura, fundo, secretaria): municípios publicam tudo num CNPJ só. */
+  unidade: string;
   objeto: string;
   situacao: string;
   srp: boolean;
@@ -200,6 +203,7 @@ export class MigracaoProcessosService {
       numero_compra: String(c.numeroCompra ?? ''),
       ano: Number(c.anoCompra),
       processo: String(c.processo ?? ''),
+      unidade: String(c.unidadeOrgao?.nomeUnidade ?? ''),
       objeto: String(c.objetoCompra ?? ''),
       situacao: String(c.situacaoCompraNome ?? ''),
       srp: !!c.srp,
@@ -294,6 +298,7 @@ export class MigracaoProcessosService {
     } catch (e) {
       avisos.push(`Não foi possível listar os arquivos no PNCP (${mensagemDe(e)}).`);
     }
+    const noPncp = publicados.length;
     if (publicados.length > MAX_ARQUIVOS_POR_PROCESSO) {
       avisos.push(`O PNCP tem ${publicados.length} arquivos; entraram os ${MAX_ARQUIVOS_POR_PROCESSO} primeiros.`);
       publicados = publicados.slice(0, MAX_ARQUIVOS_POR_PROCESSO);
@@ -311,17 +316,24 @@ export class MigracaoProcessosService {
       }
       if (!buffer?.length) { avisos.push(`Documento "${nome}" não foi baixado.`); continue; }
       if (buffer.length > ANEXO_MAX_BYTES) { avisos.push(`Documento "${nome}" passa do tamanho máximo e ficou de fora.`); continue; }
-      if (buffer.subarray(0, 5).toString('latin1') !== '%PDF-') { avisos.push(`Documento "${nome}" não é PDF e ficou de fora (baixe no PNCP e junte ao processo, se precisar).`); continue; }
-      const tipo = pecaDoDocumentoPncp(a.tipoDocumentoNome);
+      const tipoDoArquivo = pecaDoDocumentoPncp(a.tipoDocumentoNome, nome);
       const data = a.dataPublicacaoPncp && String(a.dataPublicacaoPncp).slice(0, 10) <= hoje ? String(a.dataPublicacaoPncp).slice(0, 10) : hoje;
-      grupos.set(tipo, [...(grupos.get(tipo) ?? []), { nome, buffer, data }]);
+      // Atas e contratos costumam vir zipados: aproveita os PDFs de dentro
+      const pdfs = ehZip(buffer) ? pdfsDoZip(buffer, { maxBytes: ANEXO_MAX_BYTES }) : buffer.subarray(0, 5).toString('latin1') === '%PDF-' ? [{ nome, buffer }] : [];
+      if (!pdfs.length) { avisos.push(`Documento "${nome}" não é PDF e ficou de fora (baixe no PNCP e junte ao processo, se precisar).`); continue; }
+      // dentro de um zip, cada PDF é classificado pelo próprio nome
+      for (const x of pdfs) {
+        const tipo = pdfs.length > 1 || x.nome !== nome ? pecaDoDocumentoPncp(a.tipoDocumentoNome, x.nome) : tipoDoArquivo;
+        grupos.set(tipo, [...(grupos.get(tipo) ?? []), { nome: x.nome, buffer: x.buffer, data }]);
+      }
     }
+    const aproveitados = [...grupos.values()].reduce((n, l) => n + l.length, 0) - 1; // sem contar o extrato
     const arquivos: Array<{ buffer: Buffer; originalname: string; mimetype: string; size: number }> = [];
     const pecas: Array<Record<string, unknown>> = [];
     for (const [tipo, lista] of grupos) {
       let unido = await this.unir(lista, avisos);
       if (unido && unido.length > ANEXO_MAX_BYTES) {
-        avisos.push(`Os documentos de "${tipo}" juntos passam do tamanho máximo; entrou só o primeiro.`);
+        avisos.push(`Os documentos ${lista.map((l) => `"${l.nome}"`).join(', ').slice(0, 200)} juntos passam do tamanho máximo; entrou só o primeiro.`);
         unido = lista[0].buffer;
       }
       if (!unido) continue;
@@ -334,7 +346,7 @@ export class MigracaoProcessosService {
       });
       arquivos.push({ buffer: unido, originalname: `${tipo}-pncp.pdf`, mimetype: 'application/pdf', size: unido.length });
     }
-    return { arquivos, pecas, publicados: publicados.length };
+    return { arquivos, pecas, publicados: noPncp, aproveitados };
   }
 
   /** Importa UMA contratação. Erro aqui = nada foi criado (ou o processo foi criado e o resto vira aviso). */
@@ -394,7 +406,7 @@ export class MigracaoProcessosService {
     const hoje = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
     const link = linkPncp(ref.cnpj, ref.ano, ref.sequencial);
     const extrato = gerarExtratoPncpPdf({ orgao: String(c.orgaoEntidade?.razaoSocial || orgaoNome), contratacao: c, itens: itensPncp, vencedores, importadoPor: nomeDeQuem, link });
-    const { arquivos, pecas, publicados } = await this.pecasDoPncp(ref, extrato, hoje, avisos);
+    const { arquivos, pecas, publicados, aproveitados } = await this.pecasDoPncp(ref, extrato, hoje, avisos);
 
     const criterio = criterioDoPncp(itensPncp[0]?.criterioJulgamentoNome);
     const dados = (comCriterio: boolean) => ({
@@ -474,7 +486,7 @@ export class MigracaoProcessosService {
 
     const resumo = {
       modalidade: c.modalidadeNome, situacao_pncp: c.situacaoCompraNome, itens: itens.length, itens_no_pncp: itensPncp.length, itens_com_vencedor: comVencedor,
-      documentos: criado.juntadas?.length ?? 0, documentos_no_pncp: publicados, valor_estimado: Number(c.valorTotalEstimado) || 0, valor_homologado: Number(c.valorTotalHomologado) || 0, link, avisos,
+      documentos: criado.juntadas?.length ?? 0, documentos_no_pncp: publicados, arquivos_aproveitados: aproveitados, valor_estimado: Number(c.valorTotalEstimado) || 0, valor_homologado: Number(c.valorTotalHomologado) || 0, link, avisos,
     };
     await this.repo.save(this.repo.create({ orgao_id: orgaoId, numero_controle_pncp: numeroControle, licitacao_id: licitacaoId, numero_processo: criado.numero_processo || numeroProcesso, resumo, importado_por: nomeDeQuem }));
     this.logger.log(`PNCP ${numeroControle} importado como ${criado.numero_processo} (${itens.length} itens, ${comVencedor} com vencedor, ${resumo.documentos} peças)`);

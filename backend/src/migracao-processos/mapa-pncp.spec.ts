@@ -72,7 +72,7 @@ describe('migração de processos: tradução do PNCP', () => {
   });
 
   it('documentos do PNCP viram peças dos autos', () => {
-    expect(['Edital', 'Aviso de Contratação Direta', 'Termo de Referência', 'Estudo Técnico Preliminar', 'Minuta do Contrato', 'Mapa de Riscos', 'Projeto Básico', 'DFD', 'Outros Documentos'].map(pecaDoDocumentoPncp))
+    expect(['Edital', 'Aviso de Contratação Direta', 'Termo de Referência', 'Estudo Técnico Preliminar', 'Minuta do Contrato', 'Mapa de Riscos', 'Projeto Básico', 'DFD', 'Outros Documentos'].map((t) => pecaDoDocumentoPncp(t)))
       .toEqual(['ME', 'ME', 'TR', 'ETP', 'MC', 'AR', 'PB', 'DFD', 'OUT']);
   });
 
@@ -84,5 +84,22 @@ describe('migração de processos: tradução do PNCP', () => {
     expect(situacaoParaImportar({ modalidadeId: 6, situacaoCompraNome: 'Divulgada no PNCP' })).toEqual({ importavel: true, motivo: null });
     expect(situacaoParaImportar({ modalidadeId: 12, situacaoCompraNome: 'Divulgada no PNCP' }).importavel).toBe(false);
     expect(situacaoParaImportar({ modalidadeId: 6, situacaoCompraNome: 'Revogada' }).motivo).toMatch(/revogada/);
+  });
+
+  it('número do processo sem o rótulo repetido', () => {
+    expect(numeroProcessoDoPncp({ processo: 'PROCESSO ADMINISTRATIVO Nº 133/2026' })).toBe('133/2026');
+    expect(numeroProcessoDoPncp({ processo: 'Processo Administrativo 041/2026' })).toBe('041/2026');
+    expect(numeroProcessoDoPncp({ processo: 'PA 139/2026' })).toBe('139/2026');
+    expect(numeroProcessoDoPncp({ processo: '2026.017' })).toBe('2026.017');
+    expect(numeroProcessoDoPncp({ processo: 'PAD-12/2026' })).toBe('PAD-12/2026');
+  });
+
+  it('peça pelo título do arquivo quando o tipo do PNCP é genérico', () => {
+    expect(pecaDoDocumentoPncp('Edital', 'EDITAL_DE_MEDICAMENTOS.pdf')).toBe('ME');
+    expect(pecaDoDocumentoPncp('Edital', 'ANEXO_I-_TERMO_DE_REFER_NCIA.pdf')).toBe('TR');
+    expect(pecaDoDocumentoPncp('Edital', 'ESTUDO_TECNICO_PRELIMINAR.pdf')).toBe('ETP');
+    expect(pecaDoDocumentoPncp('Outros', 'MAPA_DE_RISCO.pdf')).toBe('AR');
+    expect(pecaDoDocumentoPncp('Outros', 'Ata_Final_111122.pdf')).toBe('OUT');
+    expect(pecaDoDocumentoPncp('Termo de Referência', 'anexo 2')).toBe('TR');
   });
 });

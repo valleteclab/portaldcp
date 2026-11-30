@@ -25,6 +25,7 @@ interface Linha {
   numero_compra: string
   ano: number
   processo: string
+  unidade: string
   objeto: string
   situacao: string
   srp: boolean
@@ -37,7 +38,7 @@ interface Linha {
   ja_importado: { licitacao_id: string; numero_processo: string } | null
 }
 interface Busca { id: string; cnpj: string; ano: number; status: "EXECUTANDO" | "CONCLUIDA"; total: number; feitas: number; falhas: string[]; linhas: Linha[] }
-interface Resumo { itens: number; itens_no_pncp: number; itens_com_vencedor: number; documentos: number; documentos_no_pncp: number; avisos: string[] }
+interface Resumo { itens: number; itens_no_pncp: number; itens_com_vencedor: number; documentos: number; documentos_no_pncp: number; arquivos_aproveitados?: number; avisos: string[] }
 interface ItemImportacao { numero_controle: string; status: "NA_FILA" | "IMPORTANDO" | "IMPORTADO" | "FALHOU"; mensagem: string | null; licitacao_id: string | null; numero_processo: string | null; resumo: Resumo | null }
 interface Importacao { id: string; status: "EXECUTANDO" | "CONCLUIDA"; total: number; feitas: number; itens: ItemImportacao[] }
 interface Historico { id: string; numero_controle_pncp: string; licitacao_id: string; numero_processo: string; importado_por: string | null; importado_em: string; resumo: (Resumo & { modalidade?: string }) | null }
@@ -65,6 +66,7 @@ export default function MigracaoProcessosPage() {
   const [importacao, setImportacao] = useState<Importacao | null>(null)
   const [enviando, setEnviando] = useState(false)
   const [historico, setHistorico] = useState<Historico[]>([])
+  const [unidade, setUnidade] = useState("")
   const vivo = useRef(true)
 
   const carregarHistorico = useCallback(() => pedir<Historico[]>("/historico").then(setHistorico).catch(() => undefined), [])
@@ -107,6 +109,7 @@ export default function MigracaoProcessosPage() {
     setBuscando(true)
     setMarcadas(new Set())
     setImportacao(null)
+    setUnidade("")
     try {
       setBusca(await pedir<Busca>("/buscas", { cnpj, ano: Number(ano), modalidades: escolhidasMod }))
     } catch (e) {
@@ -116,7 +119,10 @@ export default function MigracaoProcessosPage() {
     }
   }
 
-  const linhas = useMemo(() => busca?.linhas ?? [], [busca])
+  const todas = useMemo(() => busca?.linhas ?? [], [busca])
+  // Município publica tudo num CNPJ só: a unidade (fundo, secretaria) separa o que é de cada um
+  const unidades = useMemo(() => [...new Set(todas.map((l) => l.unidade).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [todas])
+  const linhas = useMemo(() => (unidade ? todas.filter((l) => l.unidade === unidade) : todas), [todas, unidade])
   const importaveis = useMemo(() => linhas.filter((l) => l.importavel), [linhas])
   const importando = importacao?.status === "EXECUTANDO"
   const estadoDe = useMemo(() => new Map((importacao?.itens ?? []).map((i) => [i.numero_controle, i])), [importacao])
@@ -206,7 +212,7 @@ export default function MigracaoProcessosPage() {
                     <>
                       <Link href={`/orgao/licitacoes/${i.licitacao_id}`} className="font-medium text-blue-700 hover:underline">Processo {i.numero_processo}</Link>
                       <span className="text-slate-600">
-                        {i.resumo?.itens} item(ns){i.resumo?.itens_com_vencedor ? `, ${i.resumo.itens_com_vencedor} com vencedor` : ", sem resultado ainda"} · {i.resumo?.documentos} peça(s) juntada(s)
+                        {i.resumo?.itens} item(ns){i.resumo?.itens_com_vencedor ? `, ${i.resumo.itens_com_vencedor} com vencedor` : ", sem resultado ainda"} · {i.resumo?.arquivos_aproveitados ?? 0} PDF(s) do PNCP em {i.resumo?.documentos} peça(s) dos autos
                       </span>
                     </>
                   )}
@@ -234,7 +240,18 @@ export default function MigracaoProcessosPage() {
             <div className="text-sm text-slate-700">
               <b>{linhas.length}</b> contratação(ões) de {busca.ano} no PNCP para {cnpjBr(busca.cnpj)} · <b>{importaveis.length}</b> podem ser importadas
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {unidades.length > 1 && (
+                <select
+                  aria-label="Filtrar por unidade"
+                  value={unidade}
+                  onChange={(e) => { setUnidade(e.target.value); setMarcadas(new Set()) }}
+                  className="h-9 max-w-xs rounded-md border border-slate-200 bg-white px-2 text-sm text-slate-700"
+                >
+                  <option value="">Todas as unidades ({todas.length})</option>
+                  {unidades.map((u) => <option key={u} value={u}>{u} ({todas.filter((l) => l.unidade === u).length})</option>)}
+                </select>
+              )}
               <Button variant="outline" size="sm" onClick={marcarTodas} disabled={!importaveis.length || importando}>{marcadas.size ? "Desmarcar todas" : "Marcar todas"}</Button>
               <Button onClick={importar} disabled={!marcadas.size || marcadas.size > maxPorVez || enviando || importando}>
                 {enviando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <DownloadCloud className="mr-2 h-4 w-4" />}
@@ -244,7 +261,10 @@ export default function MigracaoProcessosPage() {
           </div>
           {marcadas.size > maxPorVez && <p className="px-4 pt-3 text-sm text-red-700">No máximo {maxPorVez} por vez.</p>}
           {!linhas.length ? (
-            <p className="p-6 text-sm text-slate-600">Nenhuma contratação encontrada no PNCP para este CNPJ, ano e modalidades.</p>
+            <div className="p-6 text-sm text-slate-600">
+              <p>Nenhuma contratação encontrada no PNCP para este CNPJ, ano e modalidades.</p>
+              <p className="mt-1">Fundos e secretarias costumam publicar pelo <b>CNPJ da prefeitura</b> (o do município). Tente com ele — a lista deixa filtrar por unidade.</p>
+            </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -271,6 +291,7 @@ export default function MigracaoProcessosPage() {
                         <td className="p-3 align-top">
                           <div className="font-medium text-slate-900">{l.modalidade} {l.numero_compra}/{l.ano}</div>
                           <div className="text-xs text-slate-500">Processo {l.processo || "—"}{l.srp ? " · Registro de preços" : ""}</div>
+                          {unidades.length > 1 && l.unidade && <div className="text-xs text-slate-500">{l.unidade}</div>}
                           {l.link && <a href={l.link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-blue-700 hover:underline">ver no PNCP <ExternalLink className="h-3 w-3" /></a>}
                         </td>
                         <td className="max-w-md p-3 align-top"><div className="line-clamp-3">{l.objeto}</div></td>

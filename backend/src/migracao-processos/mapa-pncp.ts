@@ -111,15 +111,28 @@ export function unidadeDoPncp(texto: string | null | undefined): { unidade: Unid
   return achada ? { unidade: achada[1], reconhecida: true } : { unidade: UnidadeMedida.UNIDADE, reconhecida: false };
 }
 
-/** Peça dos autos de um arquivo publicado no PNCP (pelo tipo de documento de lá). */
-export function pecaDoDocumentoPncp(tipoNome: string | null | undefined): string {
-  const n = semAcento(tipoNome);
-  if (n.includes('termo de referencia')) return 'TR';
-  if (n.includes('estudo tecnico')) return 'ETP';
-  if (n.includes('mapa de riscos') || n.includes('analise de riscos')) return 'AR';
+function pecaPeloNome(texto: string | null | undefined): string | null {
+  const n = semAcento(texto).replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ');
+  if (n.includes('termo de refer')) return 'TR';
+  if (n.includes('estudo tecnico') || /\betp\b/.test(n)) return 'ETP';
+  if (n.includes('mapa de risco') || n.includes('analise de risco') || n.includes('matriz de risco')) return 'AR';
   if (n.includes('minuta') && n.includes('contrato')) return 'MC';
   if (n.includes('projeto basico') || n.includes('anteprojeto') || n.includes('projeto executivo')) return 'PB';
-  if (n === 'dfd' || n.includes('formalizacao da demanda') || n.includes('formalizacao de demanda')) return 'DFD';
+  if (/\bdfd\b/.test(n) || n.includes('formalizacao da demanda') || n.includes('formalizacao de demanda')) return 'DFD';
+  return null;
+}
+
+/**
+ * Peça dos autos de um arquivo publicado no PNCP. O título do arquivo vale mais
+ * que o tipo de lá: é comum o órgão publicar ETP, TR e mapa de riscos todos
+ * como "Edital".
+ */
+export function pecaDoDocumentoPncp(tipoNome: string | null | undefined, titulo?: string | null): string {
+  const peloTitulo = pecaPeloNome(titulo);
+  if (peloTitulo) return peloTitulo;
+  const peloTipo = pecaPeloNome(tipoNome);
+  if (peloTipo) return peloTipo;
+  const n = semAcento(tipoNome);
   if (n.includes('edital') || n.includes('aviso de contratacao')) return 'ME';
   return 'OUT';
 }
@@ -203,7 +216,11 @@ export function itemParaCriar(item: ItemPncp, vencedor: ResultadoPncp | null): {
 
 /** Nº do processo administrativo: o do PNCP; sem ele, o nº da compra com a modalidade (tem que ser único no órgão). */
 export function numeroProcessoDoPncp(c: { processo?: string | null; numeroCompra?: string | null; anoCompra?: number | null; modalidadeNome?: string | null }): string {
-  const processo = String(c.processo ?? '').replace(/\s+/g, ' ').trim();
+  // "PROCESSO ADMINISTRATIVO Nº 133/2026" → "133/2026" (o rótulo a tela já põe)
+  const processo = String(c.processo ?? '')
+    .replace(/\s+/g, ' ')
+    .replace(/^\s*(processo(\s+administrativo)?|p\.?\s?a\.?)\s*(n[ºo°.]*\s*)?(?=\d)/i, '')
+    .trim();
   if (processo) return processo.slice(0, 60);
   return `${String(c.modalidadeNome ?? 'Compra').split(' - ')[0]} ${String(c.numeroCompra ?? '').trim()}/${c.anoCompra ?? ''}`.trim().slice(0, 60);
 }
