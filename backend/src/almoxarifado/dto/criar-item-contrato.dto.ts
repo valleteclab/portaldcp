@@ -103,6 +103,11 @@ export class AtualizarItemContratoDto {
   @IsString()
   modelo?: string;
 
+  /** Só enquanto o item não tiver entrega registrada (ex.: "Unidade" → "Serviço"). */
+  @IsOptional()
+  @IsEnum(UnidadeMedidaContrato)
+  unidade_medida?: UnidadeMedidaContrato;
+
   @IsOptional()
   @IsEnum(TipoItemContrato)
   tipo_item?: TipoItemContrato;

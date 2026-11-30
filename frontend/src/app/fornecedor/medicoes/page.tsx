@@ -89,7 +89,8 @@ export default function FornecedorMedicoesPage() {
   }, [overviews])
 
   const handleFazerMedicao = (item: ContratoMedicaoOverview) => {
-    if (item.contrato.categoria === 'COMPRAS') {
+    // Contrato por item e quantidade só aparece aqui quando tem itens pagos por medição
+    if (item.contrato.categoria === 'COMPRAS' && item.contrato.modalidade_execucao !== 'ITEM_QUANTIDADE') {
       setModalCompras(item)
     } else {
       router.push(item.acaoPrincipal.href)

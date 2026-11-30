@@ -233,6 +233,13 @@ export class Requisicao {
   @Column({ type: 'varchar', length: 20, nullable: true })
   modo_os: string | null; // ORDEM_GLOBAL | ORDEM_DEMANDA (quando usa ItemCronograma)
 
+  /**
+   * Número da ordem emitida que esta OS passou a representar na medição
+   * (ex.: "OS-0060/2026"); é o número que o fornecedor tem no documento.
+   */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  ordem_origem_numero: string | null;
+
   @Column({ type: 'text', nullable: true })
   descricao_os: string | null; // Objeto/descrição da OS
 

@@ -516,6 +516,13 @@ ${usuarioNome || 'Gestão de Contratos'}</p>`,
       throw new BadRequestException('Ordem já está cancelada');
     }
 
+    // Passada para medição: a requisição dela virou a OS da medição
+    if (ordem.passada_para_medicao_em) {
+      throw new BadRequestException(
+        `A ordem ${ordem.numero} é paga por medição. Para encerrá-la, cancele a ordem de serviço na aba Medição do contrato.`,
+      );
+    }
+
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();

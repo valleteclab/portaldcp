@@ -781,6 +781,14 @@ ${ordem.usuario_autorizador_nome || 'Gestão de Contratos'}</p>`,
           );
         }
 
+        // Item pago por medição: o saldo está no cronograma, não aqui
+        if (itemContrato.pagamento_por_medicao) {
+          throw new BadRequestException(
+            `O item ${itemContrato.numero_item} ("${itemContrato.descricao}") é pago por medição. ` +
+            'Peça pela Ordem de Serviço da aba Medição do contrato.'
+          );
+        }
+
         // VALIDA SALDO - BLOQUEIA SE NÃO TIVER SALDO SUFICIENTE
         const saldoDisponivel = Number(itemContrato.quantidade_contratada) - 
                                 Number(itemContrato.quantidade_empenhada) - 

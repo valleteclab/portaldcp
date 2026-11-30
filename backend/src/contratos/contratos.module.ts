@@ -88,6 +88,7 @@ import { MedicaoEquipeService } from './medicao-equipe.service';
 
 import { ProcessoModule } from '../processo/processo.module';
 
+import { ItensPorMedicaoService } from './itens-por-medicao.service';
 @Module({
   imports: [
     MulterModule.register({
@@ -113,7 +114,7 @@ import { ProcessoModule } from '../processo/processo.module';
     ProcessoModule,
   ],
   controllers: [ConciliacaoPagamentoController, ConferenciaExecucaoController, ModalidadesContratoController, FornecedorMedicaoController, MedicaoChatController, TabelaReferenciaController, PreOsFornecedorController, PreOsOrgaoController, ContratosController, ImportarContratoIaController, ImportarMedicaoIaController, PortalTransparenciaController, AssinaturaFiscalPublicaController, AtualizacoesController],
-  providers: [ConciliacaoPagamentoService, ContratosService, MedicaoService, MedicaoEquipeService, MedicaoChatService, MedicaoChatAgentService, AtestacaoService, LicencaControleService, OrdemServicoContratoService, TabelaReferenciaService, ConciliacaoFatorService, ConciliacaoFatorScheduler, PreOsPublicidadeService, ImportarContratoIaService, ImportarMedicaoIaService, PortalTransparenciaService, FatorTransparenciaService, ConferenciaExecucaoService, XmlNfeParserService, AtualizacoesService],
+  providers: [ConciliacaoPagamentoService, ContratosService, MedicaoService, ItensPorMedicaoService, MedicaoEquipeService, MedicaoChatService, MedicaoChatAgentService, AtestacaoService, LicencaControleService, OrdemServicoContratoService, TabelaReferenciaService, ConciliacaoFatorService, ConciliacaoFatorScheduler, PreOsPublicidadeService, ImportarContratoIaService, ImportarMedicaoIaService, PortalTransparenciaService, FatorTransparenciaService, ConferenciaExecucaoService, XmlNfeParserService, AtualizacoesService],
   exports: [ContratosService, MedicaoService, MedicaoEquipeService, AtestacaoService, LicencaControleService, OrdemServicoContratoService, PortalTransparenciaService, FatorTransparenciaService]
 })
 export class ContratosModule {}
