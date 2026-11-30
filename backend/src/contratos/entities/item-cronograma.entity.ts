@@ -108,6 +108,13 @@ export class ItemCronograma {
   @Column({ type: 'uuid', nullable: true })
   item_contrato_id: string | null;
 
+  /**
+   * Texto da unidade no boletim (ex.: "SERVIÇO MENSAL"). Só muda o que é
+   * mostrado: a contagem (dias, quantidade) continua pela unidade_medida.
+   */
+  @Column({ type: 'varchar', length: 40, nullable: true })
+  rotulo_unidade: string | null;
+
   @CreateDateColumn()
   created_at: Date;
 
