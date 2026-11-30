@@ -41,6 +41,50 @@ export interface ArquivoPncp {
   statusAtivo?: boolean | null;
 }
 
+export interface ContratoPncp {
+  numeroControlePNCP: string;
+  numeroControlePncpCompra?: string | null;
+  anoContrato: number;
+  sequencialContrato: number;
+  numeroContratoEmpenho?: string | null;
+  processo?: string | null;
+  objetoContrato?: string | null;
+  informacaoComplementar?: string | null;
+  niFornecedor?: string | null;
+  tipoPessoa?: string | null;
+  nomeRazaoSocialFornecedor?: string | null;
+  dataAssinatura?: string | null;
+  dataVigenciaInicio?: string | null;
+  dataVigenciaFim?: string | null;
+  dataPublicacaoPncp?: string | null;
+  valorInicial?: number | null;
+  valorGlobal?: number | null;
+  valorParcela?: number | null;
+  numeroParcelas?: number | null;
+  receita?: boolean | null;
+  tipoContrato?: { id?: number; nome?: string } | null;
+  categoriaProcesso?: { id?: number; nome?: string } | null;
+  unidadeOrgao?: { nomeUnidade?: string | null } | null;
+  orgaoEntidade?: { cnpj?: string; razaoSocial?: string } | null;
+}
+
+export interface TermoContratoPncp {
+  sequencialTermoContrato: number;
+  numeroTermoContrato?: string | null;
+  tipoTermoContratoNome?: string | null;
+  objetoTermoContrato?: string | null;
+  informativoObservacao?: string | null;
+  dataAssinatura?: string | null;
+  dataVigenciaInicio?: string | null;
+  dataVigenciaFim?: string | null;
+  valorAcrescido?: number | null;
+  valorGlobal?: number | null;
+  prazoAditadoDias?: number | null;
+  qualificacaoAcrescimoSupressao?: boolean | null;
+  qualificacaoVigencia?: boolean | null;
+  qualificacaoReajuste?: boolean | null;
+}
+
 const base = () => String(process.env.PNCP_CONSULTA_URL || 'https://pncp.gov.br/api').replace(/\/$/, '');
 
 @Injectable()
@@ -108,6 +152,49 @@ export class PncpConsultaClient {
 
   async arquivos(cnpj: string, ano: number, sequencial: number): Promise<ArquivoPncp[]> {
     return ((await this.get(`${base()}/pncp/v1/orgaos/${cnpj}/compras/${ano}/${sequencial}/arquivos`, { esperaMs: 60_000 })) ?? []).filter((a: ArquivoPncp) => a?.statusAtivo !== false);
+  }
+
+  // ── Contratos ─────────────────────────────────────────────────────────
+
+  contratoPncp(cnpj: string, ano: number, sequencial: number): Promise<ContratoPncp | null> {
+    return this.get(`${base()}/pncp/v1/orgaos/${cnpj}/contratos/${ano}/${sequencial}`, { esperaMs: 40_000 });
+  }
+
+  /**
+   * Todos os contratos que o órgão publicou no ano. A consulta por período do
+   * PNCP estoura o tempo com frequência; o contrato pelo sequencial responde em
+   * menos de um segundo — então percorre os sequenciais, em blocos, até um
+   * bloco inteiro vir vazio.
+   */
+  async contratosDoAno(cnpj: string, ano: number, aoAvancar?: (lidos: number) => void): Promise<ContratoPncp[]> {
+    const BLOCO = 20;
+    const todos: ContratoPncp[] = [];
+    let vaziosSeguidos = 0;
+    for (let inicio = 1; inicio <= 4000 && vaziosSeguidos < 2; inicio += BLOCO) {
+      const fila = Array.from({ length: BLOCO }, (_, i) => inicio + i);
+      const achados: ContratoPncp[] = [];
+      await Promise.all(
+        Array.from({ length: 4 }, async () => {
+          for (let seq = fila.shift(); seq; seq = fila.shift()) {
+            const c = await this.contratoPncp(cnpj, ano, seq);
+            if (c) achados.push(c);
+          }
+        }),
+      );
+      vaziosSeguidos = achados.length ? 0 : vaziosSeguidos + 1;
+      todos.push(...achados);
+      aoAvancar?.(todos.length);
+    }
+    return todos.sort((a, b) => Number(a.sequencialContrato) - Number(b.sequencialContrato));
+  }
+
+  async arquivosContrato(cnpj: string, ano: number, sequencial: number): Promise<ArquivoPncp[]> {
+    return ((await this.get(`${base()}/pncp/v1/orgaos/${cnpj}/contratos/${ano}/${sequencial}/arquivos`, { esperaMs: 40_000 })) ?? []).filter((a: ArquivoPncp) => a?.statusAtivo !== false);
+  }
+
+  /** Termos do contrato: aditivos, apostilamentos e rescisão. */
+  async termosContrato(cnpj: string, ano: number, sequencial: number): Promise<TermoContratoPncp[]> {
+    return (await this.get(`${base()}/pncp/v1/orgaos/${cnpj}/contratos/${ano}/${sequencial}/termos`, { esperaMs: 40_000 })) ?? [];
   }
 
   /** Baixa um arquivo publicado. Só endereços do próprio PNCP (a URL vem da resposta deles, mas não se busca fora). */
