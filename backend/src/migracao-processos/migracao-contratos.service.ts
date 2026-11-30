@@ -33,7 +33,7 @@ import { ehZip, pdfsDoZip } from './ler-zip';
 import { ContratoExistente, Suspeita, contratoParecido } from './duplicidade';
 import { lerNumeroControle } from './mapa-pncp';
 import {
-  ItemDoContratoMigrado, ItemVencido, itensDoCronogramaMigrado, categoriaDoContratoPncp, contratoParaImportar, itensDoContratoMigrado, lerNumeroControleContrato, modalidadeExecucaoDaCategoria,
+  ItemDoContratoMigrado, ItemVencido, itensDoCronogramaMigrado, categoriaDoContratoPncp, contratoParaImportar, itensDoContratoMigrado, lerNumeroControleContrato, valorDoContratoPncp, modalidadeExecucaoDaCategoria,
   numeroDoContratoPncp, situacaoDoContrato, tipoDoContratoPncp, unidadeDoItemContrato,
 } from './mapa-contrato-pncp';
 
@@ -158,7 +158,7 @@ export class MigracaoContratosService {
 
   private suspeita(c: ContratoPncp, existentes: ContratoExistente[]): Suspeita | null {
     return contratoParecido(
-      { numeroControle: c.numeroControlePNCP, numero: numeroDoContratoPncp(c), fornecedorDocumento: soDigitos(c.niFornecedor), valor: Number(c.valorInicial) || Number(c.valorGlobal) || 0, assinatura: dia(c.dataAssinatura), ano: Number(c.anoContrato) },
+      { numeroControle: c.numeroControlePNCP, numero: numeroDoContratoPncp(c), fornecedorDocumento: soDigitos(c.niFornecedor), valor: valorDoContratoPncp(c), assinatura: dia(c.dataAssinatura), ano: Number(c.anoContrato) },
       existentes,
     );
   }
@@ -205,7 +205,7 @@ export class MigracaoContratosService {
       fornecedor: String(c.nomeRazaoSocialFornecedor ?? ''),
       fornecedor_documento: soDigitos(c.niFornecedor),
       objeto: String(c.objetoContrato ?? ''),
-      valor: Number(c.valorGlobal) || Number(c.valorInicial) || 0,
+      valor: valorDoContratoPncp(c),
       assinatura: dia(c.dataAssinatura),
       vigencia_inicio: dia(c.dataVigenciaInicio),
       vigencia_fim: dia(c.dataVigenciaFim),
@@ -365,7 +365,7 @@ export class MigracaoContratosService {
     const fornecedorId = await this.processos.fornecedorDoDocumento(doc, c.nomeRazaoSocialFornecedor);
     const categoria = categoriaDoContratoPncp(c.categoriaProcesso?.nome);
     const execucao = modalidadeExecucaoDaCategoria(categoria);
-    const valorInicial = Number(c.valorInicial) > 0 ? Number(c.valorInicial) : Number(c.valorGlobal);
+    const valorInicial = valorDoContratoPncp(c);
     const inicio = dia(c.dataVigenciaInicio)!;
     const anoContrato = Number(String(dia(c.dataAssinatura) ?? inicio).slice(0, 4)) || ref.ano;
     const [{ proximo }] = await this.ds.query(`SELECT COALESCE(MAX(sequencial), 0) + 1 AS proximo FROM contratos WHERE orgao_id::text = $1 AND ano = $2`, [orgaoId, anoContrato]);
@@ -411,39 +411,7 @@ export class MigracaoContratosService {
     let itens: ItemDoContratoMigrado[] = [];
     let daLicitacao = false;
     try {
-    // Itens: o que o contratado venceu na licitação, se a soma fechar com o contrato
-      const vencidos: ItemVencido[] = licitacaoId
-        ? (
-            await this.ds.query(
-              `SELECT id::text AS id, numero_item, descricao_resumida, unidade_medida, quantidade, valor_unitario_homologado
-                 FROM itens_licitacao WHERE licitacao_id = $1 AND fornecedor_vencedor_id::text = $2 AND valor_unitario_homologado > 0 ORDER BY numero_item`,
-              [licitacaoId, fornecedorId],
-            )
-          ).map((i: any) => ({ item_licitacao_id: i.id, numero_item: Number(i.numero_item), descricao: String(i.descricao_resumida ?? ''), unidade: String(i.unidade_medida ?? ''), quantidade: Number(i.quantidade), valor_unitario: Number(i.valor_unitario_homologado) }))
-        : [];
-      ({ itens, daLicitacao } = itensDoContratoMigrado(c, vencidos));
-      if (!daLicitacao) avisos.push('Os itens da licitação não fecham com o valor deste contrato; entrou um item único com o objeto. Detalhe os itens no contrato antes de emitir ordens.');
-      if (execucao === 'ITEM_QUANTIDADE') {
-        await this.itens.save(
-          itens.map((i, n) =>
-            this.itens.create({
-              contrato_id: contrato.id, numero_item: n + 1, descricao: i.descricao.slice(0, 250) || 'Item', descricao_detalhada: i.descricao, unidade_medida: unidadeDoItemContrato(i.unidade),
-              quantidade_contratada: i.quantidade, valor_unitario: i.valor_unitario, valor_total: i.valor_total, quantidade_empenhada: 0, quantidade_entregue: 0, saldo_disponivel: i.quantidade, item_licitacao_id: i.item_licitacao_id,
-            } as any) as unknown as ItemContrato,
-          ),
-        );
-      } else {
-        const crono = itensDoCronogramaMigrado(c, itens);
-        if (crono.emPercentual) avisos.push('O valor unitário não cabe no item de medição; o cronograma entrou como um item em percentual (100 % = valor do contrato).');
-        await this.cronograma.save(
-          crono.itens.map((i, n) =>
-            this.cronograma.create({
-              contrato_id: contrato.id, numero_item: n + 1, descricao: i.descricao || 'Item', unidade_medida: (i.unidade === 'MES' ? 'MENSAL' : i.unidade || 'UN').slice(0, 20),
-              quantidade: i.quantidade, valor_unitario: i.valor_unitario, valor_total: i.valor_total, valor_mensal: i.unidade === 'MES' ? i.valor_unitario : 0, quantidade_medida: 0,
-            } as any) as unknown as ItemCronograma,
-          ),
-        );
-      }
+      ({ itens, daLicitacao } = await this.gravarItens(contrato.id, c, execucao, licitacaoId, fornecedorId, avisos));
     } catch (e) {
       // contrato sem itens não serve: desfaz e devolve o erro
       await this.contratos.delete(contrato.id).catch(() => undefined);
@@ -496,5 +464,118 @@ export class MigracaoContratosService {
     await this.repo.save(this.repo.create({ orgao_id: orgaoId, numero_controle_pncp: numeroControle, contrato_id: contrato.id, numero_contrato: numero, licitacao_id: licitacaoId, resumo, importado_por: nomeDeQuem }));
     this.logger.log(`Contrato PNCP ${numeroControle} importado como ${numero} (${situacao.status}, ${itens.length} itens, ${anexos} anexos)`);
     return { contrato_id: contrato.id, numero_contrato: numero, resumo };
+  }
+
+  /** Grava os itens do contrato migrado (por quantidade ou no cronograma de medição). */
+  private async gravarItens(contratoId: string, c: ContratoPncp, execucao: string, licitacaoId: string | null, fornecedorId: string, avisos: string[]): Promise<{ itens: ItemDoContratoMigrado[]; daLicitacao: boolean }> {
+    // Itens: o que o contratado venceu na licitação, se a soma fechar com o contrato
+      const vencidos: ItemVencido[] = licitacaoId
+        ? (
+            await this.ds.query(
+              `SELECT id::text AS id, numero_item, descricao_resumida, unidade_medida, quantidade, valor_unitario_homologado
+                 FROM itens_licitacao WHERE licitacao_id = $1 AND fornecedor_vencedor_id::text = $2 AND valor_unitario_homologado > 0 ORDER BY numero_item`,
+              [licitacaoId, fornecedorId],
+            )
+          ).map((i: any) => ({ item_licitacao_id: i.id, numero_item: Number(i.numero_item), descricao: String(i.descricao_resumida ?? ''), unidade: String(i.unidade_medida ?? ''), quantidade: Number(i.quantidade), valor_unitario: Number(i.valor_unitario_homologado) }))
+        : [];
+      const { itens, daLicitacao } = itensDoContratoMigrado(c, vencidos);
+      if (!daLicitacao) avisos.push('Os itens da licitação não fecham com o valor deste contrato; entrou um item único com o objeto. Detalhe os itens no contrato antes de emitir ordens.');
+      if (execucao === 'ITEM_QUANTIDADE') {
+        await this.itens.save(
+          itens.map((i, n) =>
+            this.itens.create({
+              contrato_id: contratoId, numero_item: n + 1, descricao: i.descricao.slice(0, 250) || 'Item', descricao_detalhada: i.descricao, unidade_medida: unidadeDoItemContrato(i.unidade),
+              quantidade_contratada: i.quantidade, valor_unitario: i.valor_unitario, valor_total: i.valor_total, quantidade_empenhada: 0, quantidade_entregue: 0, saldo_disponivel: i.quantidade, item_licitacao_id: i.item_licitacao_id,
+            } as any) as unknown as ItemContrato,
+          ),
+        );
+      } else {
+        const crono = itensDoCronogramaMigrado(c, itens);
+        if (crono.emPercentual) avisos.push('O valor unitário não cabe no item de medição; o cronograma entrou como um item em percentual (100 % = valor do contrato).');
+        await this.cronograma.save(
+          crono.itens.map((i, n) =>
+            this.cronograma.create({
+              contrato_id: contratoId, numero_item: n + 1, descricao: i.descricao || 'Item', unidade_medida: (i.unidade === 'MES' ? 'MENSAL' : i.unidade || 'UN').slice(0, 20),
+              quantidade: i.quantidade, valor_unitario: i.valor_unitario, valor_total: i.valor_total, valor_mensal: i.unidade === 'MES' ? i.valor_unitario : 0, quantidade_medida: 0,
+            } as any) as unknown as ItemCronograma,
+          ),
+        );
+      }
+      return { itens, daLicitacao };
+  }
+
+  private reconferencias = new Map<string, { em_andamento: boolean; iniciada_em: string; processos_publicados: number; contratos_corrigidos: string[]; nao_corrigidos: string[] }>();
+
+  estadoReconferencia(orgaoId: string) {
+    return this.reconferencias.get(orgaoId) ?? null;
+  }
+
+  /**
+   * Reconfere com o PNCP o que este órgão JÁ importou e corrige o que entrou
+   * por regra antiga: processo divulgado que ficou na fase interna e contrato
+   * que entrou pelo valor da parcela. Contrato já executado não é mexido.
+   */
+  iniciarReconferencia(orgaoId: string) {
+    const atual = this.reconferencias.get(orgaoId);
+    if (atual?.em_andamento) return atual;
+    const t = { em_andamento: true, iniciada_em: new Date().toISOString(), processos_publicados: 0, contratos_corrigidos: [] as string[], nao_corrigidos: [] as string[] };
+    this.reconferencias.set(orgaoId, t);
+    void this.reconferir(orgaoId, t)
+      .catch((e) => t.nao_corrigidos.push(`Interrompida: ${e?.message ?? e}`))
+      .finally(() => (t.em_andamento = false));
+    return t;
+  }
+
+  private async reconferir(orgaoId: string, t: { processos_publicados: number; contratos_corrigidos: string[]; nao_corrigidos: string[] }) {
+    const processos: Array<{ controle: string; licitacao_id: string }> = await this.ds.query(
+      `SELECT m.numero_controle_pncp AS controle, l.id::text AS licitacao_id
+         FROM migracao_processos_importados m JOIN licitacoes l ON l.id::text = m.licitacao_id::text
+        WHERE m.orgao_id::text = $1 AND l.selecao_externa = true
+          AND l.fase IN ('PLANEJAMENTO','TERMO_REFERENCIA','PESQUISA_PRECOS','ANALISE_JURIDICA','APROVACAO_INTERNA')`,
+      [orgaoId],
+    );
+    for (const p of processos) {
+      try {
+        const ref = lerNumeroControle(p.controle);
+        const c = ref ? await this.pncp.contratacao(ref.cnpj, ref.ano, ref.sequencial) : null;
+        if (c && (await this.processos.marcarPublicado(p.licitacao_id, c))) t.processos_publicados += 1;
+      } catch (e: any) {
+        t.nao_corrigidos.push(`Processo ${p.controle}: ${e?.message ?? e}`);
+      }
+    }
+    const contratos: Array<{ controle: string; id: string; numero: string; valor_inicial: string; acrescimos: string; supressoes: string; execucao: string; licitacao_id: string | null; fornecedor_id: string }> = await this.ds.query(
+      `SELECT m.numero_controle_pncp AS controle, c.id::text AS id, c.numero_contrato AS numero, c.valor_inicial, c.valor_acrescimos AS acrescimos, c.valor_supressoes AS supressoes,
+              c.modalidade_execucao::text AS execucao, c.licitacao_id::text AS licitacao_id, c.fornecedor_id::text AS fornecedor_id
+         FROM migracao_contratos_importados m JOIN contratos c ON c.id::text = m.contrato_id::text
+        WHERE m.orgao_id::text = $1 AND m.numero_controle_pncp NOT LIKE 'cr2:%'`,
+      [orgaoId],
+    );
+    for (const k of contratos) {
+      try {
+        const ref = lerNumeroControleContrato(k.controle);
+        const c = ref ? await this.pncp.contratoPncp(ref.cnpj, ref.ano, ref.sequencial) : null;
+        if (!c) continue;
+        const valor = valorDoContratoPncp(c);
+        if (!(valor > 0) || Math.abs(valor - Number(k.valor_inicial)) <= 0.01) continue;
+        const [{ usado }] = await this.ds.query(
+          `SELECT (SELECT COUNT(*) FROM itens_contrato WHERE contrato_id = $1 AND (quantidade_entregue > 0 OR quantidade_empenhada > 0))
+                + (SELECT COUNT(*) FROM itens_cronograma WHERE contrato_id = $1 AND quantidade_medida > 0) AS usado`,
+          [k.id],
+        );
+        if (Number(usado) > 0) {
+          t.nao_corrigidos.push(`Contrato ${k.numero}: o PNCP indica ${valor.toFixed(2)}, mas o contrato já tem execução; ajuste por aditivo ou apostilamento.`);
+          continue;
+        }
+        await this.ds.transaction(async (m) => {
+          await m.query(`DELETE FROM itens_contrato WHERE contrato_id = $1`, [k.id]);
+          await m.query(`DELETE FROM itens_cronograma WHERE contrato_id = $1`, [k.id]);
+          await m.query(`UPDATE contratos SET valor_inicial = $2, valor_global = $3 WHERE id = $1`, [k.id, valor, Math.round((valor + Number(k.acrescimos || 0) - Number(k.supressoes || 0)) * 100) / 100]);
+        });
+        await this.gravarItens(k.id, c, k.execucao, k.licitacao_id, k.fornecedor_id, []);
+        t.contratos_corrigidos.push(`${k.numero}: ${Number(k.valor_inicial).toFixed(2)} → ${valor.toFixed(2)}`);
+      } catch (e: any) {
+        t.nao_corrigidos.push(`Contrato ${k.numero}: ${e?.message ?? e}`);
+      }
+    }
   }
 }
