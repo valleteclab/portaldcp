@@ -54,6 +54,7 @@ import { WhatsAppModule } from './whatsapp/whatsapp.module';
 import { AgenteContratosModule } from './agente-contratos/agente-contratos.module';
 import { AgenteTarefasModule } from './agente-tarefas/agente-tarefas.module';
 import { FrotaModule } from './frota/frota.module';
+import { MigracaoProcessosModule } from './migracao-processos/migracao-processos.module';
 import { AnpModule } from './anp/anp.module';
 import { WhatsappAgentModule } from './whatsapp-agent/whatsapp-agent.module';
 import { PatrimonioModule } from './patrimonio/patrimonio.module';
@@ -174,6 +175,7 @@ import { GuiaModule } from './guia/guia.module';
     AgenteContratosModule,
     AgenteTarefasModule,
     FrotaModule,
+    MigracaoProcessosModule,
     AnpModule,
     WhatsappAgentModule,
     PatrimonioModule,

@@ -42,6 +42,7 @@ import {
   Activity,
   Briefcase,
   GitBranch,
+  DownloadCloud,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -194,6 +195,8 @@ export function Sidebar({ userType }: SidebarProps) {
     { href: "/orgao/area-de-trabalho", label: "Área de trabalho", icon: Briefcase, modulo: ModuloSistema.LICITACOES },
     { href: "/orgao/licitacoes", label: "Licitações", icon: Gavel, modulo: ModuloSistema.LICITACOES },
     { href: "/orgao/fase-interna/processos/novo", label: "Novo processo", icon: Gavel, modulo: ModuloSistema.LICITACOES },
+    // Migração: importa em lote, do PNCP, os processos já feitos fora (módulo próprio)
+    { href: "/orgao/migracao-processos", label: "Migração de processos", icon: DownloadCloud, modulo: ModuloSistema.MIGRACAO_PROCESSOS },
     // Fase interna (Entrega 2): a entrada da área é a caixa de tarefas do usuário
     { href: "/orgao/fase-interna", label: "Minhas tarefas", icon: Inbox, modulo: ModuloSistema.LICITACOES },
     // Painel para TV (link sem login para a TV do setor) — o administrador gera em Configurações

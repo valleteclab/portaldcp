@@ -19,6 +19,8 @@ export enum ModuloSistema {
   PATRIMONIO = 'PATRIMONIO',
   /** Processo eletrônico: tramitação, andamento e a Central de Aprovações. */
   PROCESSOS = 'PROCESSOS',
+  /** Importação em lote de processos já feitos fora (do PNCP). */
+  MIGRACAO_PROCESSOS = 'MIGRACAO_PROCESSOS',
 }
 
 export const MODULOS_DESCRICAO: Record<ModuloSistema, string> = {
@@ -41,5 +43,6 @@ export const MODULOS_DESCRICAO: Record<ModuloSistema, string> = {
   [ModuloSistema.EMAILS]: 'Caixa de Entrada de E-mails',
   [ModuloSistema.PATRIMONIO]: 'Controle de Patrimônio',
   [ModuloSistema.PROCESSOS]: 'Processo Eletrônico e Aprovações',
+  [ModuloSistema.MIGRACAO_PROCESSOS]: 'Migração de Processos (importar do PNCP)',
 };
 

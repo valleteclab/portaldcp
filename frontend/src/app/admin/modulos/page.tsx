@@ -37,6 +37,7 @@ import {
   Car,
   Landmark,
   Mail,
+  DownloadCloud,
 } from 'lucide-react'
 import { API_URL, adminFetch } from '@/lib/api'
 import { toast } from "sonner"
@@ -73,6 +74,7 @@ const MODULOS = [
   { codigo: 'EMAILS', nome: 'Caixa de Entrada', descricao: 'Caixa de entrada de e-mails do órgão', icon: Mail },
   { codigo: 'PATRIMONIO', nome: 'Patrimônio', descricao: 'Controle de bens patrimoniais, manutenções, locações e etiquetas', icon: Landmark },
   { codigo: 'PROCESSOS', nome: 'Processo Eletrônico', descricao: 'Tramitação de processos, painel de andamento e Central de Aprovações', icon: FileText },
+  { codigo: 'MIGRACAO_PROCESSOS', nome: 'Migração de Processos', descricao: 'Importação em lote, do PNCP, dos processos já feitos fora do sistema', icon: DownloadCloud },
 ]
 
 export default function AdminModulosPage() {

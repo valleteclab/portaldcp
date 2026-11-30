@@ -21,7 +21,8 @@ export type ModuloSistema =
   | 'FROTA'
   | 'EMAILS'
   | 'PATRIMONIO'
-  | 'PROCESSOS';
+  | 'PROCESSOS'
+  | 'MIGRACAO_PROCESSOS';
 
 // Constantes para uso como valores (não apenas tipos)
 export const ModuloSistema = {
@@ -44,6 +45,7 @@ export const ModuloSistema = {
   EMAILS: 'EMAILS' as ModuloSistema,
   PATRIMONIO: 'PATRIMONIO' as ModuloSistema,
   PROCESSOS: 'PROCESSOS' as ModuloSistema,
+  MIGRACAO_PROCESSOS: 'MIGRACAO_PROCESSOS' as ModuloSistema,
 } as const;
 
 export const MODULOS_INFO: Record<ModuloSistema, { nome: string; descricao: string }> = {
@@ -66,6 +68,7 @@ export const MODULOS_INFO: Record<ModuloSistema, { nome: string; descricao: stri
   EMAILS: { nome: 'Caixa de Entrada', descricao: 'Caixa de entrada de e-mails do órgão' },
   PATRIMONIO: { nome: 'Patrimônio', descricao: 'Controle de Bens Patrimoniais' },
   PROCESSOS: { nome: 'Processo Eletrônico', descricao: 'Tramitação, Andamento e Central de Aprovações' },
+  MIGRACAO_PROCESSOS: { nome: 'Migração de Processos', descricao: 'Importar em lote, do PNCP, os processos já feitos fora do sistema' },
 };
 
 export function useModulosOrgao() {
