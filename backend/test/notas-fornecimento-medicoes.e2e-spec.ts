@@ -673,6 +673,130 @@ describe('Nota de fornecimento na tela das Medições', () => {
     });
   });
 
+  describe('recebimento simples pela tela das medições', () => {
+    const CHAVE = '29261055536970001234550020000003141000003140';
+    const itensDaOrdem = (ordem: string, itens: any[]) =>
+      ctx.dataSource.query(`UPDATE ordens_fornecimento SET itens = $2::jsonb WHERE id = $1`, [ordem, JSON.stringify(itens)]);
+    const item = (id: string, descricao: string, extra: Record<string, unknown> = {}) =>
+      ({ item_contrato_id: `00000000-0000-4000-8000-0000000000${id}`, numero_item: 1, descricao, unidade_medida: 'UN', quantidade: 2, quantidade_entregue: 0, valor_unitario: 250, valor_total: 500, ...extra });
+    const previa = (nota: string, token = fiscal.token) => http().get(`/api/notas-fornecimento/${nota}/recebimento`).set(bearer(token));
+    const receber = (nota: string, corpo: Record<string, unknown> = {}, token = fiscal.token) => http().post(`/api/notas-fornecimento/${nota}/receber`).set(bearer(token)).send(corpo);
+
+    it('material conforme a nota: um passo cria o recebimento, confere, aceita e dá baixa na ordem', async () => {
+      const ordem = await criarOrdem(500);
+      await itensDaOrdem(ordem, [item('b1', 'Cadeira giratória')]);
+      const nota = await enviarNota(ordem, 601);
+
+      const p = await previa(nota);
+      expect(p.status).toBe(200);
+      expect(p.body).toMatchObject({ pode: true, impedimento: null, recebimento_em_andamento: null });
+      expect(p.body.produtos).toEqual([{ indice: 1, descricao: 'Cadeira giratória', unidade: 'UN', quantidade: 2, valor_unitario: 250, valor_total: 500, item_contrato_id: '00000000-0000-4000-8000-0000000000b1', criterio: 'DESCRICAO' }]);
+
+      const r = await receber(nota);
+      expect({ status: r.status, msg: r.body?.message }).toEqual({ status: 201, msg: undefined });
+      expect(r.body.recebimento).toMatchObject({ status: 'ACEITO', aceito: true, rotulo: 'Material aceito' });
+      expect(r.body.historico.some((h: any) => h.tipo === 'MATERIAL_RECEBIDO' && h.usuario === 'Fiscal das Medições')).toBe(true);
+
+      const [rec] = await ctx.dataSource.query(`SELECT * FROM recebimentos WHERE nota_fiscal_fornecedor_id = $1`, [nota]);
+      expect({ status: rec.status, baixa: rec.baixa_realizada, quem: rec.aceite_almoxarifado_usuario_nome, conferente: rec.usuario_conferente_nome, valor: Number(rec.valor_aceito), aceita: Number(rec.itens[0].quantidade_aceita) })
+        .toEqual({ status: 'ACEITO', baixa: true, quem: 'Fiscal das Medições', conferente: 'Fiscal das Medições', valor: 500, aceita: 2 });
+      const [of] = await ctx.dataSource.query(`SELECT itens, valor_entregue FROM ordens_fornecimento WHERE id = $1`, [ordem]);
+      expect({ entregue: Number(of.itens[0].quantidade_entregue), valor: Number(of.valor_entregue) }).toEqual({ entregue: 2, valor: 500 });
+      const [nf] = await ctx.dataSource.query(`SELECT status FROM notas_fiscais_fornecedor WHERE id = $1`, [nota]);
+      expect(nf.status).toBe('VINCULADA');
+
+      // de novo não: já aceito
+      const denovo = await receber(nota);
+      expect(denovo.status).toBe(400);
+      expect(denovo.body.message).toMatch(/já foi aceito/);
+      expect((await previa(nota)).body).toMatchObject({ pode: false });
+      const [n] = await ctx.dataSource.query(`SELECT count(*)::int AS n FROM recebimentos WHERE ordem_fornecimento_id = $1`, [ordem]);
+      expect(n.n).toBe(1);
+    });
+
+    it('quando não dá para saber o item da ordem, a pessoa indica — e só item pendente daquela ordem vale', async () => {
+      const ordem = await criarOrdem(1000);
+      await itensDaOrdem(ordem, [item('c1', 'Poltrona modelo A'), item('c2', 'Poltrona modelo B')]);
+      const nota = await enviarNota(ordem, 602);
+
+      const p = await previa(nota);
+      expect(p.body.pode).toBe(true);
+      expect(p.body.produtos[0]).toMatchObject({ item_contrato_id: null, criterio: null });
+      expect(p.body.itens_ordem.map((i: any) => [i.descricao, i.pendente])).toEqual([['Poltrona modelo A', 2], ['Poltrona modelo B', 2]]);
+
+      const semPar = await receber(nota);
+      expect(semPar.status).toBe(400);
+      expect(semPar.body.message).toMatch(/Indique a qual item/);
+      const alheio = await receber(nota, { pares: [{ produto_nf_index: 1, item_contrato_id: '00000000-0000-4000-8000-0000000000b1' }] });
+      expect(alheio.status).toBe(400);
+      const [antes] = await ctx.dataSource.query(`SELECT count(*)::int AS n FROM recebimentos WHERE ordem_fornecimento_id = $1`, [ordem]);
+      expect(antes.n).toBe(0);
+
+      const ok = await receber(nota, { pares: [{ produto_nf_index: 1, item_contrato_id: '00000000-0000-4000-8000-0000000000c2' }] });
+      expect(ok.status).toBe(201);
+      const [of] = await ctx.dataSource.query(`SELECT itens FROM ordens_fornecimento WHERE id = $1`, [ordem]);
+      expect(of.itens.map((i: any) => Number(i.quantidade_entregue))).toEqual([0, 2]);
+    });
+
+    it('bem permanente (patrimônio) não entra pelo recebimento simples', async () => {
+      const ordem = await criarOrdem(500);
+      await itensDaOrdem(ordem, [item('d1', 'Cadeira giratória', { tipo_item: 'PERMANENTE' })]);
+      const nota = await enviarNota(ordem, 603);
+      const p = await previa(nota);
+      expect(p.body.pode).toBe(false);
+      expect(p.body.impedimento).toMatch(/patrimônio/);
+      const r = await receber(nota);
+      expect(r.status).toBe(400);
+      const [n] = await ctx.dataSource.query(`SELECT count(*)::int AS n FROM recebimentos WHERE ordem_fornecimento_id = $1`, [ordem]);
+      expect(n.n).toBe(0);
+    });
+
+    it('recebimento já começado em Recebimentos: o aceite simples só o conclui', async () => {
+      const ordem = await criarOrdem(500);
+      await itensDaOrdem(ordem, [item('e1', 'Cadeira giratória')]);
+      const nota = await enviarNota(ordem, 604);
+      const corpo = { mapeamento: [{ produto_nf_index: 1, xProd_nf: 'Cadeira giratória', item_contrato_id: '00000000-0000-4000-8000-0000000000e1', descricao_of: 'Cadeira giratória' }] };
+      expect((await http().post(`/api/almoxarifado/recebimentos/${nota}/confirmar-mapeamento`).set(bearer(A.token)).send(corpo)).status).toBe(201);
+      const p = await previa(nota);
+      expect(p.body).toMatchObject({ pode: true, produtos: [] });
+      expect(p.body.recebimento_em_andamento.itens).toEqual([{ descricao: 'Cadeira giratória', unidade: 'UN', quantidade: 2, valor_total: 500 }]);
+      const r = await receber(nota);
+      expect(r.status).toBe(201);
+      const recs = await ctx.dataSource.query(`SELECT status FROM recebimentos WHERE ordem_fornecimento_id = $1`, [ordem]);
+      expect(recs.map((x: any) => x.status)).toEqual(['ACEITO']);
+    });
+
+    it('nota devolvida não é recebida; outro órgão não recebe a nota deste', async () => {
+      const ordem = await criarOrdem(500);
+      await itensDaOrdem(ordem, [item('f1', 'Cadeira giratória')]);
+      const nota = await enviarNota(ordem, 605);
+      expect([403, 404]).toContain((await receber(nota, {}, B.token)).status);
+      expect([403, 404]).toContain((await previa(nota, B.token)).status);
+      expect((await http().post(`/api/notas-fornecimento/${nota}/devolver`).set(bearer(fiscal.token)).send({ motivo: 'Valor diferente do combinado' })).status).toBe(201);
+      const r = await receber(nota);
+      expect(r.status).toBe(400);
+      expect(r.body.message).toMatch(/devolvida/);
+    });
+
+    it('chave de acesso: 44 dígitos lidos do XML, e nota antiga gravada como número é consertada na leitura', async () => {
+      const ordem = await criarOrdem(500);
+      await itensDaOrdem(ordem, [item('a9', 'Cadeira giratória')]);
+      const xml = Buffer.from(xmlNota(606, 500, F.cnpj).toString().replace(/Id="NFe\d+"/, `Id="NFe${CHAVE}"`).replace('</NFe>', `</NFe><protNFe><infProt><chNFe>${CHAVE}</chNFe></infProt></protNFe>`));
+      const up = await http().post(`/api/fornecedor/ordens/${ordem}/nota-fiscal`).set(bearer(F.token))
+        .attach('arquivos', xml, { filename: 'nf-606.xml', contentType: 'application/xml' })
+        .attach('arquivos', PDF, { filename: 'nf-606.pdf', contentType: 'application/pdf' });
+      expect([200, 201]).toContain(up.status);
+      expect(up.body.chave_acesso).toBe(CHAVE);
+
+      await ctx.dataSource.query(`UPDATE notas_fiscais_fornecedor SET chave_acesso = '2.926105553697e+43' WHERE id = $1`, [up.body.id]);
+      const d = await http().get(`/api/notas-fornecimento/${up.body.id}`).set(bearer(fiscal.token));
+      expect(d.body.chave_acesso).toBe(CHAVE);
+      expect((await receber(up.body.id)).status).toBe(201);
+      const [rec] = await ctx.dataSource.query(`SELECT chave_nfe FROM recebimentos WHERE nota_fiscal_fornecedor_id = $1`, [up.body.id]);
+      expect(rec.chave_nfe).toBe(CHAVE);
+    });
+  });
+
   describe('destino MEDICOES', () => {
     it('só a equipe das medições é avisada; a fila de recebimentos não', async () => {
       expect((await definirDestino('MEDICOES')).status).toBe(200);
