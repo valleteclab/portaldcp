@@ -882,7 +882,9 @@ export class MedicaoService {
           : null,
       lote_descricao: dados.lote_descricao?.trim() || null,
       descricao: dados.descricao || '',
-      unidade_medida: dados.unidade_medida || 'UNIDADE',
+      // Unidade sem espaço nas pontas: " MENSAL" deixava de contar dias (020/2026)
+      unidade_medida: String(dados.unidade_medida || 'UNIDADE').trim() || 'UNIDADE',
+      rotulo_unidade: this.normalizarRotuloUnidade((dados as any).rotulo_unidade),
       quantidade,
       valor_unitario: valorUnitario,
       quantidade_meses: quantidadeMeses,
@@ -1031,7 +1033,19 @@ export class MedicaoService {
           ? String(loteDescricaoRaw).trim().slice(0, 255)
           : null;
     }
+    if (Object.prototype.hasOwnProperty.call(raw, 'unidade_medida')) {
+      item.unidade_medida = String(item.unidade_medida || '').trim() || 'UNIDADE';
+    }
+    if (Object.prototype.hasOwnProperty.call(raw, 'rotulo_unidade')) {
+      item.rotulo_unidade = this.normalizarRotuloUnidade((raw as any).rotulo_unidade);
+    }
     return this.itemCronogramaRepository.save(item);
+  }
+
+  /** Texto da unidade no boletim: vazio vira null (vale o nome da unidade). */
+  private normalizarRotuloUnidade(valor: unknown): string | null {
+    const texto = valor == null ? '' : String(valor).trim();
+    return texto ? texto.slice(0, 40) : null;
   }
 
   async excluirItemCronograma(itemId: string): Promise<void> {
@@ -4382,7 +4396,7 @@ export class MedicaoService {
       numero: ic.numero_item || idx + 1,
       descricao: ic.descricao || '',
       unidade: ic.unidade_medida || '',
-      unidade_exibicao: textoUnidadeCronogramaPdf(ic.unidade_medida),
+      unidade_exibicao: ic.rotulo_unidade?.trim() || textoUnidadeCronogramaPdf(ic.unidade_medida),
       // Item "unidades por mês × meses" (20 veículos × 12) não tem frequência
       // cadastrada, mas é mensal: sem isso o boletim esconde Nº exec. e o valor
       // mensal, e Qtd × Vl. Unit. não fecha com o Vl. Total (051/2023). Só é

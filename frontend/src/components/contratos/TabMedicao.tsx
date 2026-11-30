@@ -151,6 +151,8 @@ interface ItemCronograma {
   lote_descricao?: string | null;
   descricao: string;
   unidade_medida: string;
+  /** Texto da unidade no boletim; a contagem segue a unidade_medida */
+  rotulo_unidade?: string | null;
   quantidade: number;
   valor_unitario: number;
   quantidade_meses?: number | null;
@@ -711,6 +713,7 @@ export default function TabMedicao({
     valor_medida_reais: "", // Para itens MENSAL: entrada alternativa em R$
     meses_sem_servico: "", // Para itens MENSAL: meses que passaram sem serviço
     preservar_valor_total: false,
+    rotulo_unidade: "", // Texto da unidade no boletim (opcional)
   });
   /** Layout espelhando cláusula de preço (m² × R$/m² × execuções por frequência) */
   const [modoClausulaContrato, setModoClausulaContrato] = useState(false);
@@ -2008,7 +2011,8 @@ export default function TabMedicao({
           item.lote_numero != null ? String(item.lote_numero) : "",
         lote_descricao: item.lote_descricao || "",
         descricao: item.descricao,
-        unidade_medida: item.unidade_medida,
+        // " MENSAL" (com espaço) não casava com a lista e parava de contar dias
+        unidade_medida: (item.unidade_medida || "").trim(),
         quantidade: String(item.quantidade),
         valor_unitario: String(item.valor_unitario),
         quantidade_meses:
@@ -2037,6 +2041,7 @@ export default function TabMedicao({
             ? String(Number(item.meses_sem_servico))
             : "",
         preservar_valor_total: preservarValorTotal,
+        rotulo_unidade: item.rotulo_unidade || "",
       });
     } else {
       setEditandoItemCronograma(null);
@@ -2059,6 +2064,7 @@ export default function TabMedicao({
         valor_medida_reais: "",
         meses_sem_servico: "",
         preservar_valor_total: false,
+        rotulo_unidade: "",
       });
     }
     setModalItemCronograma(true);
@@ -2301,6 +2307,7 @@ export default function TabMedicao({
           : null,
         lote_descricao: formItemCronograma.lote_descricao.trim() || null,
         unidade_medida: unidadePayload,
+        rotulo_unidade: formItemCronograma.rotulo_unidade.trim() || null,
         quantidade: qtd,
         valor_unitario: vlUnit,
         quantidade_meses: meses,
@@ -3594,7 +3601,7 @@ export default function TabMedicao({
                             {i.descricao}
                           </TableCell>
                           <TableCell className="text-center text-sm whitespace-normal max-w-[200px]">
-                            {textoUnidadeCronogramaNaTela(i.unidade_medida)}
+                            {i.rotulo_unidade || textoUnidadeCronogramaNaTela(i.unidade_medida)}
                           </TableCell>
                           {exibirColunasFrequenciaCronograma && (
                             <TableCell className="text-center text-sm whitespace-nowrap">
@@ -5063,6 +5070,21 @@ export default function TabMedicao({
                         ))}
                       </SelectContent>
                     </Select>
+                    <Input
+                      id="rotulo_unidade_cronograma"
+                      value={formItemCronograma.rotulo_unidade}
+                      maxLength={40}
+                      placeholder="Texto no boletim (opcional), ex.: SERVIÇO MENSAL"
+                      onChange={(e) =>
+                        setFormItemCronograma({
+                          ...formItemCronograma,
+                          rotulo_unidade: e.target.value,
+                        })
+                      }
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Só muda o nome na coluna Unidade do boletim; a contagem segue a unidade escolhida acima.
+                    </p>
                   </div>
                   <div className="space-y-2">
                     <Label>
@@ -5949,7 +5971,7 @@ export default function TabMedicao({
                               )}
                             </TableCell>
                             <TableCell className="text-center text-xs leading-tight max-w-[120px]">
-                              {textoUnidadeCronogramaNaTela(ic.unidade_medida)}
+                              {ic.rotulo_unidade || textoUnidadeCronogramaNaTela(ic.unidade_medida)}
                             </TableCell>
                             {exibirColunasFrequenciaCronograma && (
                               <TableCell className="text-center text-xs whitespace-nowrap">
