@@ -30,8 +30,6 @@ export class MigracaoProcessosController {
 
   @Get('opcoes')
   async opcoes(@AtorAtual() ator: Ator) {
-    // acerta os processos migrados antes desta correção (ficavam abertos na tramitação)
-    await this.servico.encerrarTramitacaoDosMigrados(this.orgao(ator));
     return { ...this.servico.opcoes(), orgao: await this.servico.cnpjDoOrgao(this.orgao(ator)) };
   }
 

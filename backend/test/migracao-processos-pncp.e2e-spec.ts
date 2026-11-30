@@ -168,10 +168,16 @@ describe('Migração de processos (PNCP em lote)', () => {
     expect(l).toMatchObject({ orgao_id: A.id, numero_processo: '7/2025', modalidade: 'PREGAO_ELETRONICO', selecao_externa: true, plataforma_externa: 'plataforma-exemplo.com.br' });
     expect(l.link_pncp).toBe(`https://pncp.gov.br/app/editais/${CNPJ}/2025/7`);
     expect(l.fase).toBe('ADJUDICACAO');
-    // na tramitação o processo migrado entra ENCERRADO: não fica pendente com quem importou
-    const [proc] = await ctx.dataSource.query(`SELECT situacao::text AS situacao, motivo_encerramento FROM processos WHERE referencia_id::text = $1`, [licitacaoId]);
-    expect(proc).toMatchObject({ situacao: 'ENCERRADO' });
-    expect(proc.motivo_encerramento).toMatch(/migrado do PNCP/);
+    // na tramitação o processo migrado segue ABERTO, fora do fluxo de instrução, e aparece pela fase da licitação
+    const [proc] = await ctx.dataSource.query(`SELECT id::text AS id, situacao::text AS situacao FROM processos WHERE referencia_id::text = $1`, [licitacaoId]);
+    expect(proc.situacao).toBe('ABERTO');
+    const [{ n: instancias }] = await ctx.dataSource.query(`SELECT COUNT(*)::int AS n FROM workflow_instancias WHERE vinculo_id::text = $1`, [proc.id]);
+    expect(instancias).toBe(0);
+    // nem tarefa de fluxo, nem envio a setor: nada fica pendente com ninguém
+    const [{ n: envios }] = await ctx.dataSource.query(`SELECT COUNT(*)::int AS n FROM tramitacoes_processo WHERE licitacao_id::text = $1`, [licitacaoId]);
+    expect(envios).toBe(0);
+    const detalhe = await http().get(`/api/processos/${proc.id}`).set(bearer(A.token)).expect(200);
+    expect(detalhe.body.etapa).toMatchObject({ rotulo: 'Adjudicada · aguardando homologação', tom: 'resultado', licitacao_id: licitacaoId });
 
     const itens = await ctx.dataSource.query(
       `SELECT i.numero_item, i.quantidade, i.valor_unitario_estimado, i.valor_unitario_homologado, f.cpf_cnpj

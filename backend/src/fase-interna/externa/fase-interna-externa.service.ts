@@ -251,7 +251,8 @@ export class FaseInternaExternaService {
    * classificação usa). Cria o processo, grava os itens e junta as peças numa
    * operação só (ver o cabeçalho da classe).
    */
-  async criarProcesso(ator: Ator, corpo: any, arquivos: ArquivoRecebido[]): Promise<ResultadoJuntada> {
+  /** `opcoes.foraDoFluxo`: processo migrado, que tramitou todo fora — não nasce no fluxo de instrução. Não vem do corpo da requisição. */
+  async criarProcesso(ator: Ator, corpo: any, arquivos: ArquivoRecebido[], opcoes: { foraDoFluxo?: boolean } = {}): Promise<ResultadoJuntada> {
     let dadosBrutos: any;
     try {
       dadosBrutos = typeof corpo?.dados === 'string' ? JSON.parse(corpo.dados) : corpo?.dados ?? corpo ?? {};
@@ -375,6 +376,7 @@ export class FaseInternaExternaService {
             demanda_id: reserva && reserva.demandas.length === 1 ? reserva.demandas[0].id : null,
             dfd_consolidado: reserva ? { id: reserva.dfd.id, ator } : null,
             registro: { fase_interna: 'EXTERNA', ...(reserva ? { dfd_consolidado_id: reserva.dfd.id } : {}) },
+            fora_do_fluxo: !!opcoes.foraDoFluxo,
             fase_interna_externa: {
               modo: 'EXTERNA',
               por_id: autor.id,

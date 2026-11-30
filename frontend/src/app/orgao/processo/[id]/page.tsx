@@ -216,6 +216,8 @@ export default function TelaDoProcessoPage() {
     )
   }
 
+  const foraDaInterna = ehLicitacao && !encerrado && !fluxoEmAndamento && !!processo.etapa && processo.etapa.tom !== "interna" && !!processo.referencia_id
+
   return (
     <TemaProcesso>
       <header className={s.cabecalho}>
@@ -226,7 +228,7 @@ export default function TelaDoProcessoPage() {
         <div className={s.meta}>
           <span className={s.tipo}>{rotuloDoTipo(processo.tipo)}</span>
           <span>Processo nº {processo.numero}</span>
-          <span className={`${s.chip} ${encerrado ? s.chipOk : s.chipEspera}`}>{encerrado ? "Encerrado" : "Em andamento"}</span>
+          <span className={`${s.chip} ${encerrado ? s.chipOk : s.chipEspera}`}>{encerrado ? "Encerrado" : foraDaInterna ? processo.etapa!.rotulo : "Em andamento"}</span>
           {ondeEsta ? <span className={s.chip}>{ondeEsta}</span> : null}
           {processo.contrato_id ? (
             <Link className={s.link} href={`/orgao/contratos/${processo.contrato_id}`}>
@@ -241,17 +243,32 @@ export default function TelaDoProcessoPage() {
 
       {andamento?.modo === "FLUXO" ? <PainelEtapaFluxo processoId={processo.id} andamento={andamento} onAtualizar={() => carregar(true)} /> : null}
 
-      <BlocoEstaCom
+      {/* Fase interna já passou e não há fluxo conduzindo (processo feito fora ou migrado): a tramitação
+          entre setores não se aplica mais — mostra a FASE em que a licitação está e leva à tela dela. */}
+      {foraDaInterna ? (
+        <section style={{ border: "1px solid #bfdbfe", background: "#eff6ff", borderRadius: 12, padding: "20px 22px", margin: "16px 0" }}>
+          <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: ".06em", color: "#1d4ed8", textTransform: "uppercase" }}>Fase atual</div>
+          <h2 style={{ margin: "6px 0 8px", fontSize: 20 }}>{processo.etapa!.rotulo}</h2>
+          <p style={{ margin: "0 0 14px", color: "#334155", maxWidth: 640 }}>
+            A fase interna deste processo está concluída. Resultado, homologação e contrato são atos da tela da licitação — não há setor para enviar.
+          </p>
+          <Link href={`/orgao/processos/${processo.referencia_id}`} style={{ display: "inline-block", background: "#1d4ed8", color: "#fff", fontWeight: 600, padding: "10px 16px", borderRadius: 8 }}>
+            Abrir a licitação
+          </Link>
+        </section>
+      ) : null}
+
+      {foraDaInterna && !posse ? null : <BlocoEstaCom
         posse={posse}
         encerrado={encerrado}
         podeReceber={podeReceber}
         onReceber={receber}
         recebendo={recebendo}
         erro={erroReceber}
-      />
+      />}
 
       {ehLicitacao ? (
-        fluxoEmAndamento ? null : encerrado ? (
+        fluxoEmAndamento || foraDaInterna ? null : encerrado ? (
           <BlocoAguardando posse={posse} encerrado motivo={processo.motivo_encerramento} />
         ) : podeAgir ? (
           <>
@@ -319,7 +336,7 @@ export default function TelaDoProcessoPage() {
         <BlocoAguardando posse={posse} encerrado={false} motivo={null} />
       )}
 
-      {(propria || ehLicitacao) && andamento?.modo !== "FLUXO" ? <BlocoEtapas fluxo={fluxo} /> : null}
+      {(propria || ehLicitacao) && andamento?.modo !== "FLUXO" && !foraDaInterna ? <BlocoEtapas fluxo={fluxo} /> : null}
       {ehLicitacao && !encerrado ? <BlocoPublicacaoLicitacao licitacaoId={processo.referencia_id!} modalidade={licitacao?.modalidade ?? null} /> : null}
       {ehLicitacao ? <BlocoDadosLicitacao licitacaoId={processo.referencia_id!} lic={licitacao} /> : null}
 
