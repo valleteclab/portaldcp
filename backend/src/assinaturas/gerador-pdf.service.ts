@@ -296,6 +296,8 @@ export class GeradorPdfService {
     ordem: {
       numero: string;
       tipo?: string;
+      /** Ordem passada para medição (itens de serviço): sai como Ordem de Serviço */
+      paga_por_medicao?: boolean;
       data_emissao: Date;
       descricao?: string | null;
       local_entrega?: string | null;
@@ -386,8 +388,10 @@ export class GeradorPdfService {
         doc.moveDown(0.5);
 
         // ── TÍTULO + NÚMERO ──────────────────────────────────────────────────
-        // Este documento é sempre uma Ordem de Fornecimento (mesmo quando o tipo é SERVICO).
-        const titulo = 'ORDEM DE FORNECIMENTO';
+        // Este documento é uma Ordem de Fornecimento (mesmo quando o tipo é SERVICO),
+        // salvo a ordem passada para medição: os itens dela são serviço pago por
+        // medição e ela vale como a Ordem de Serviço do contrato (017/2026, OS-0060).
+        const titulo = ordem.paga_por_medicao ? 'ORDEM DE SERVIÇO' : 'ORDEM DE FORNECIMENTO';
         const numOF = ordem.numero || '';
         const tituloY = doc.y;
         doc.fontSize(14).font('Helvetica-Bold').fillColor('#111827')
@@ -511,7 +515,7 @@ export class GeradorPdfService {
           quantidade_solicitada: Number(item.quantidade),
           itemCronograma: {
             descricao: item.descricao || '-',
-            unidade_medida: item.unidade_medida || 'UN',
+            unidade_medida: ordem.paga_por_medicao ? 'SERVIÇO' : item.unidade_medida || 'UN',
             valor_unitario: Number(item.valor_unitario),
             quantidade_meses: undefined,
             valor_mensal: undefined,
@@ -521,7 +525,7 @@ export class GeradorPdfService {
 
         if (itensParaRender.length > 0) {
           doc.fontSize(9).font('Helvetica-Bold').fillColor('#374151')
-            .text('Itens da Ordem de Fornecimento:', marginL, doc.y, { width: contentW });
+            .text(ordem.paga_por_medicao ? 'Itens da Ordem de Serviço:' : 'Itens da Ordem de Fornecimento:', marginL, doc.y, { width: contentW });
           doc.moveDown(0.3);
           this.escreverTabelaItensOS(doc, itensParaRender);
         }
