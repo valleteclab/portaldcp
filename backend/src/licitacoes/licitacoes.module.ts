@@ -63,6 +63,7 @@ import { AreaTrabalhoService } from './area-trabalho/area-trabalho.service';
   // FaseInternaExternaController: entrada "fase interna feita fora" (cria o processo pelo LicitacoesService)
   controllers: [LicitacoesController, BllIntegracaoController, PortalFornecedorController, FaseInternaExternaController, DispensaPosJulgamentoController, AreaTrabalhoController],
   providers: [AreaTrabalhoService, LicitacoesService, LicitacoesSchedulerService, ProcessoPdfService, BllIntegracaoService, PortalFornecedorService, MigracaoLegadoE9BootService, MigracaoFundamentoLegalBootService, FaseInternaExternaService, LimpezaMotorAntigoBootService, DispensaPosJulgamentoService],
-  exports: [TypeOrmModule, LicitacoesService, LicitacoesSchedulerService, TransicoesModule],
+  // FaseInternaExternaService: a Migração de processos cria o processo pela mesma entrada "fase interna feita fora"
+  exports: [TypeOrmModule, LicitacoesService, LicitacoesSchedulerService, TransicoesModule, FaseInternaExternaService],
 })
 export class LicitacoesModule {}
