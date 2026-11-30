@@ -5,8 +5,9 @@
  * (ou só) chegue a quem cuida das medições, é aqui que essa pessoa trabalha:
  * vê a nota e a situação do recebimento, baixa os arquivos, devolve ao
  * fornecedor, colhe assinaturas num termo de atesto e marca o envio à
- * contabilidade. O aceite do material (baixa no contrato) continua sendo o do
- * Recebimento — este serviço só o consulta.
+ * contabilidade. O aceite do material é o do Recebimento: aqui dá para
+ * consultá-lo e, quando o material chegou conforme a nota, fazê-lo de uma vez
+ * (recebimento simples) — com a mesma baixa no contrato e na ordem.
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
@@ -19,6 +20,8 @@ import { NotaFiscalFornecedor, StatusNotaFiscalFornecedor } from '../almoxarifad
 import { OrdemFornecimento } from '../almoxarifado/entities/ordem-fornecimento.entity';
 import { Recebimento, StatusRecebimento } from '../almoxarifado/entities/recebimento.entity';
 import { NotaFiscalFornecedorService } from '../almoxarifado/nota-fiscal-fornecedor.service';
+import { RecebimentoService } from '../almoxarifado/recebimento.service';
+import { ParDoRecebimento, chaveDeAcessoDoXml, chaveDeAcessoValida, conferirPares, itensPendentes, relacionarItensDaNota } from './relacionar-itens-nota';
 import { DestinoNotaFornecimento, LINK_NOTAS_FORNECIMENTO_MEDICOES, notaVaiParaMedicoes } from '../almoxarifado/destino-nota-fornecimento';
 import { Usuario } from '../usuarios/entities/usuario.entity';
 import { Orgao } from '../orgaos/entities/orgao.entity';
@@ -86,6 +89,7 @@ export class NotasFornecimentoService {
     private readonly assinaturas: PortalAssinaturasService,
     private readonly notificacoes: NotificacoesService,
     @InjectRepository(SignatarioDocumento) private readonly sigRepo: Repository<SignatarioDocumento>,
+    private readonly recebimentos: RecebimentoService,
   ) {}
 
   // ── Acesso ──────────────────────────────────────────────────────────────
@@ -119,6 +123,21 @@ export class NotasFornecimentoService {
       ordenados.find((r) => !r.nota_fiscal_fornecedor_id && r.numero_nota_fiscal && r.numero_nota_fiscal === nf.numero) ??
       null
     );
+  }
+
+  /**
+   * Chave de acesso com os 44 dígitos. Notas antigas ficaram com a chave lida
+   * como número ("2.9e+43"): nesse caso relê do XML guardado.
+   */
+  private chaveDaNota(nf: NotaFiscalFornecedor): string | null {
+    const valida = chaveDeAcessoValida(nf.chave_acesso);
+    if (valida || !nf.chave_acesso) return valida;
+    const xml = this.existe(nf.caminho_xml);
+    try {
+      return (xml && chaveDeAcessoDoXml(fs.readFileSync(xml, 'utf8'))) || null;
+    } catch {
+      return null;
+    }
   }
 
   private existe(caminho: string | null | undefined): string | null {
@@ -173,7 +192,7 @@ export class NotasFornecimentoService {
       id: nf.id,
       numero: nf.numero,
       serie: nf.serie,
-      chave_acesso: nf.chave_acesso,
+      chave_acesso: this.chaveDaNota(nf),
       data_emissao: nf.data_emissao,
       valor_total: nf.valor_total == null ? null : Number(nf.valor_total),
       status: nf.status,
@@ -441,6 +460,92 @@ export class NotasFornecimentoService {
     }
     await this.nfRepo.update(nf.id, { enviado_contabilidade_em: new Date(), enviado_contabilidade_por: ator.nome });
     await this.registrar(nf.id, 'ENVIADA_CONTABILIDADE', 'Nota marcada como enviada à contabilidade', ator.nome);
+    return this.detalhe(id, orgaoId);
+  }
+
+  // ── Recebimento simples ───────────────────────────────────────────────
+
+  /** O que a tela precisa para oferecer "Receber material": pares sugeridos e o que impede. */
+  private async baseDoRecebimento(nf: NotaFiscalFornecedor, orgaoId: string) {
+    const recs = await this.recRepo.find({ where: { ordem_fornecimento_id: nf.ordem_fornecimento_id, orgao_id: orgaoId } });
+    const rec = this.recebimentoDaNota(nf, recs);
+    const pendentes = itensPendentes(nf.ordem_fornecimento?.itens as any[]);
+    const produtos = relacionarItensDaNota(nf.produtos_xml as any[], pendentes);
+    const EM_ANDAMENTO = [StatusRecebimento.PENDENTE, StatusRecebimento.CONFERIDO, StatusRecebimento.PENDENTE_ALMOXARIFADO];
+    let impedimento: string | null = null;
+    if (nf.status === StatusNotaFiscalFornecedor.RECUSADA) impedimento = 'Esta nota foi devolvida ao fornecedor.';
+    else if (rec && RECEBIMENTO_ACEITO.includes(rec.status)) impedimento = 'O material desta nota já foi aceito.';
+    else if (rec && !EM_ANDAMENTO.includes(rec.status)) {
+      impedimento = `O recebimento ${rec.numero} está em "${ROTULO_RECEBIMENTO[rec.status] ?? rec.status}": conclua na tela Recebimentos.`;
+    } else if (rec && (rec.itens ?? []).some((i: any) => i.tipo_item === 'PERMANENTE')) {
+      impedimento = 'Esta nota inclui bem permanente (patrimônio): o aceite é feito na tela Recebimentos.';
+    } else if (!rec && !produtos.length) impedimento = 'A nota não tem itens para receber.';
+    else if (!rec && !pendentes.length) impedimento = 'Todos os itens desta ordem já foram recebidos.';
+    else if (!rec && produtos.some((p) => pendentes.find((i) => i.item_contrato_id === p.item_contrato_id)?.tipo_item === 'PERMANENTE')) {
+      impedimento = 'Esta nota inclui bem permanente (patrimônio): o aceite é feito na tela Recebimentos.';
+    }
+    return { rec: rec && EM_ANDAMENTO.includes(rec.status) ? rec : null, pendentes, produtos, impedimento };
+  }
+
+  /** Prévia do recebimento simples: o que vai entrar, ligado a qual item da ordem. */
+  async previaRecebimento(id: string, orgaoId: string) {
+    const nf = await this.carregar(id, orgaoId);
+    const { rec, pendentes, produtos, impedimento } = await this.baseDoRecebimento(nf, orgaoId);
+    return {
+      pode: !impedimento,
+      impedimento,
+      /** recebimento já começado em Recebimentos: o aceite simples só o conclui */
+      recebimento_em_andamento: rec
+        ? {
+            numero: rec.numero,
+            itens: (rec.itens ?? []).map((i: any) => ({ descricao: i.descricao, unidade: i.unidade_medida, quantidade: Number(i.quantidade_recebida), valor_total: Number(i.valor_total) })),
+          }
+        : null,
+      produtos: rec ? [] : produtos,
+      itens_ordem: rec ? [] : pendentes,
+    };
+  }
+
+  /**
+   * Recebimento simples: o material chegou conforme a nota. Cria o recebimento
+   * com todos os itens, confere e aceita — a mesma baixa (contrato e ordem) do
+   * aceite feito em Recebimentos. `pares` vem da tela quando a pessoa precisou
+   * indicar o item da ordem; sem eles, valem os sugeridos.
+   */
+  async receberMaterial(id: string, orgaoId: string, ator: Ator, idDeQuemAge: string, pares?: ParDoRecebimento[]) {
+    const nf = await this.carregar(id, orgaoId);
+    const { rec, pendentes, produtos, impedimento } = await this.baseDoRecebimento(nf, orgaoId);
+    if (impedimento) throw new BadRequestException(impedimento);
+
+    let recebimentoId = rec?.id;
+    if (!recebimentoId) {
+      const escolhidos: ParDoRecebimento[] = Array.isArray(pares) && pares.length
+        ? pares.map((p) => ({ produto_nf_index: Number(p?.produto_nf_index), item_contrato_id: String(p?.item_contrato_id ?? '') }))
+        : produtos.filter((p) => p.item_contrato_id).map((p) => ({ produto_nf_index: p.indice, item_contrato_id: p.item_contrato_id as string }));
+      const erro = conferirPares(produtos, pendentes, escolhidos);
+      if (erro) throw new BadRequestException(erro);
+      const mapeamento = produtos.map((p) => {
+        const itemId = escolhidos.find((x) => x.produto_nf_index === p.indice)!.item_contrato_id;
+        return {
+          produto_nf_index: p.indice,
+          xProd_nf: p.descricao,
+          item_contrato_id: itemId,
+          descricao_of: pendentes.find((i) => i.item_contrato_id === itemId)?.descricao ?? '',
+          confianca: 1,
+        };
+      });
+      // chave antiga gravada como número: conserta antes de copiá-la para o recebimento
+      const chave = this.chaveDaNota(nf);
+      if (chave && chave !== nf.chave_acesso) await this.nfRepo.update(nf.id, { chave_acesso: chave });
+      const vinculada = await this.nfService.confirmarMapeamento(nf.id, mapeamento, idDeQuemAge);
+      recebimentoId = (await this.recebimentos.criarComNF(nf.ordem_fornecimento_id, vinculada, mapeamento, idDeQuemAge, ator.nome)).id;
+    }
+
+    let atual = await this.recebimentos.findOne(recebimentoId);
+    if (atual.status === StatusRecebimento.PENDENTE) atual = await this.recebimentos.conferir(recebimentoId, idDeQuemAge, ator.nome);
+    atual = await this.recebimentos.aceitarAlmoxarifado(recebimentoId, idDeQuemAge, ator.nome);
+    await this.registrar(nf.id, 'MATERIAL_RECEBIDO', `Material recebido conforme a nota, pela tela das Medições (recebimento ${atual.numero})`, ator.nome);
+    this.logger.log(`NF ${nf.numero}: recebimento simples ${atual.numero} por ${ator.nome}`);
     return this.detalhe(id, orgaoId);
   }
 
