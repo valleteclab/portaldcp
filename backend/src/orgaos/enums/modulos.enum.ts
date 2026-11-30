@@ -21,6 +21,8 @@ export enum ModuloSistema {
   PROCESSOS = 'PROCESSOS',
   /** Importação em lote de processos já feitos fora (do PNCP). */
   MIGRACAO_PROCESSOS = 'MIGRACAO_PROCESSOS',
+  /** Importar contratos e aditivos do portal da transparência CR2 (ligado órgão a órgão, pelo admin). */
+  MIGRACAO_PORTAL_CR2 = 'MIGRACAO_PORTAL_CR2',
 }
 
 export const MODULOS_DESCRICAO: Record<ModuloSistema, string> = {
@@ -44,5 +46,6 @@ export const MODULOS_DESCRICAO: Record<ModuloSistema, string> = {
   [ModuloSistema.PATRIMONIO]: 'Controle de Patrimônio',
   [ModuloSistema.PROCESSOS]: 'Processo Eletrônico e Aprovações',
   [ModuloSistema.MIGRACAO_PROCESSOS]: 'Migração de Processos (importar do PNCP)',
+  [ModuloSistema.MIGRACAO_PORTAL_CR2]: 'Migração pelo Portal da Transparência (CR2)',
 };
 

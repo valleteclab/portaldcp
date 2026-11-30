@@ -19,6 +19,8 @@ import { Progress } from "@/components/ui/progress"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { AbaContratos } from "./contratos"
+import { AbaPortal } from "./portal"
+import { ModuloSistema, useModulosOrgao } from "@/hooks/useModulosOrgao"
 
 interface Modalidade { id: number; nome: string; importavel: boolean }
 interface Linha {
@@ -367,6 +369,9 @@ function AbaProcessos() {
 }
 
 export default function MigracaoProcessosPage() {
+  // O portal da transparência é módulo à parte: só aparece no órgão em que o admin ligou
+  const { temAcesso } = useModulosOrgao()
+  const comPortal = temAcesso(ModuloSistema.MIGRACAO_PORTAL_CR2)
   return (
     <div className="space-y-6 p-6">
       <div>
@@ -380,9 +385,11 @@ export default function MigracaoProcessosPage() {
         <TabsList>
           <TabsTrigger value="processos">Processos</TabsTrigger>
           <TabsTrigger value="contratos">Contratos</TabsTrigger>
+          {comPortal && <TabsTrigger value="portal">Portal da transparência</TabsTrigger>}
         </TabsList>
         <TabsContent value="processos" className="mt-4"><AbaProcessos /></TabsContent>
         <TabsContent value="contratos" className="mt-4"><AbaContratos /></TabsContent>
+        {comPortal && <TabsContent value="portal" className="mt-4"><AbaPortal /></TabsContent>}
       </Tabs>
     </div>
   )
