@@ -243,4 +243,59 @@ describe('Migração de processos (PNCP em lote)', () => {
     expect((await http().get('/api/migracao-processos/contratos/historico').set(bearer(A.token)).expect(200)).body).toHaveLength(2);
     expect((await http().get('/api/migracao-processos/contratos/historico').set(bearer(B.token)).expect(200)).body).toEqual([]);
   }, 180_000);
+
+  it('E. duplicidade com cadastro manual: avisa na lista, só importa confirmando, e o contrato liga ao processo que já existe', async () => {
+    const C = (seq: number) => `${CNPJ}-2-${String(seq).padStart(6, '0')}/2025`;
+    // Órgão B cadastrou à mão o mesmo pregão (número escrito de outro jeito) e o contrato 13
+    const proc = await ctx.dataSource.query(`SELECT * FROM licitacoes WHERE id = $1`, [licitacaoId]);
+    const colunas = Object.keys(proc[0]).filter((k) => !['id', 'orgao_id', 'numero_processo', 'created_at', 'updated_at'].includes(k) && proc[0][k] !== null && typeof proc[0][k] !== 'object');
+    const [manual] = await ctx.dataSource.query(
+      `INSERT INTO licitacoes (orgao_id, numero_processo, ${colunas.join(', ')}) SELECT $1, 'Proc. Adm. nº 007/2025', ${colunas.join(', ')} FROM licitacoes WHERE id = $2 RETURNING id::text AS id`,
+      [B.id, licitacaoId],
+    );
+    await ctx.dataSource.query(`UPDATE licitacoes SET selecao_externa = false, fase = 'PLANEJAMENTO' WHERE id = $1`, [manual.id]);
+    const [forn] = await ctx.dataSource.query(`SELECT id::text AS id FROM fornecedores WHERE regexp_replace(cpf_cnpj, '\\D', '', 'g') = $1`, [FORNECEDOR_B]);
+    await ctx.dataSource.query(
+      `INSERT INTO contratos (numero_contrato, ano, sequencial, orgao_id, fornecedor_id, fornecedor_cnpj, fornecedor_razao_social, objeto, valor_inicial, valor_global, data_vigencia_inicio, data_vigencia_fim, status)
+       VALUES ('Contrato 013/2025', 2025, 1, $1, $2, $3, 'Comercial Beta ME', 'Canetas', 100, 100, '2025-04-01', '2099-03-31', 'VIGENTE')`,
+      [B.id, forn.id, FORNECEDOR_B],
+    );
+
+    // a lista avisa antes de importar
+    const bp = await http().post('/api/migracao-processos/buscas').set(bearer(B.token)).send({ cnpj: CNPJ, ano: 2025, modalidades: [6] }).expect(201);
+    const buscaP: any = await ate(`/api/migracao-processos/buscas/${bp.body.id}`, B.token);
+    const lp = buscaP.linhas.find((x: any) => x.numero_controle === CTRL(7));
+    expect(lp).toMatchObject({ importavel: true, possivel_duplicado: { id: manual.id, numero: 'Proc. Adm. nº 007/2025' } });
+    const bc = await http().post('/api/migracao-processos/contratos/buscas').set(bearer(B.token)).send({ cnpj: CNPJ, ano: 2025 }).expect(201);
+    const buscaC: any = await ate(`/api/migracao-processos/contratos/buscas/${bc.body.id}`, B.token);
+    expect(buscaC.linhas.find((l: any) => l.numero === '13/2025').possivel_duplicado).toMatchObject({ numero: 'Contrato 013/2025' });
+    expect(buscaC.linhas.find((l: any) => l.numero === '12/2025').possivel_duplicado).toBeNull();
+
+    // sem confirmar: recusa, e nada é criado
+    const antes = async () => (await ctx.dataSource.query(`SELECT (SELECT COUNT(*)::int FROM licitacoes WHERE orgao_id::text = $1) AS l, (SELECT COUNT(*)::int FROM contratos WHERE orgao_id::text = $1) AS c`, [B.id]))[0];
+    expect(await antes()).toEqual({ l: 1, c: 1 });
+    const r1 = await http().post('/api/migracao-processos/importacoes').set(bearer(B.token)).send({ numeros_controle: [CTRL(7)] }).expect(201);
+    const i1: any = await ate(`/api/migracao-processos/importacoes/${r1.body.id}`, B.token);
+    expect(i1.itens[0]).toMatchObject({ status: 'FALHOU' });
+    expect(i1.itens[0].mensagem).toMatch(/Parece já estar cadastrado: processo Proc\. Adm\. nº 007\/2025/);
+    const r2 = await http().post('/api/migracao-processos/contratos/importacoes').set(bearer(B.token)).send({ numeros_controle: [C(2)] }).expect(201);
+    const i2: any = await ate(`/api/migracao-processos/contratos/importacoes/${r2.body.id}`, B.token);
+    expect(i2.itens[0].mensagem).toMatch(/Parece já estar cadastrado: contrato Contrato 013\/2025/);
+    expect(await antes()).toEqual({ l: 1, c: 1 });
+
+    // o contrato 12 não é duplicado: entra e se liga ao processo cadastrado à mão, sem importar outro nem homologar por conta própria
+    const r3 = await http().post('/api/migracao-processos/contratos/importacoes').set(bearer(B.token)).send({ numeros_controle: [C(1)] }).expect(201);
+    const i3: any = await ate(`/api/migracao-processos/contratos/importacoes/${r3.body.id}`, B.token);
+    expect(i3.itens[0].mensagem).toBeNull();
+    expect(i3.itens[0].resumo).toMatchObject({ licitacao_id: manual.id, numero_processo: 'Proc. Adm. nº 007/2025' });
+    expect(i3.itens[0].resumo.avisos.join(' ')).toMatch(/ligado ao processo Proc\. Adm\. nº 007\/2025, já cadastrado/);
+    expect(await antes()).toEqual({ l: 1, c: 2 });
+    expect((await ctx.dataSource.query(`SELECT fase::text AS fase FROM licitacoes WHERE id = $1`, [manual.id]))[0].fase).toBe('PLANEJAMENTO');
+
+    // confirmando, o duplicado entra
+    const r4 = await http().post('/api/migracao-processos/contratos/importacoes').set(bearer(B.token)).send({ numeros_controle: [C(2)], confirmados: [C(2)] }).expect(201);
+    const i4: any = await ate(`/api/migracao-processos/contratos/importacoes/${r4.body.id}`, B.token);
+    expect(i4.itens[0]).toMatchObject({ status: 'IMPORTADO' });
+    expect(await antes()).toEqual({ l: 1, c: 3 });
+  }, 180_000);
 });

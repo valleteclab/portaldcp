@@ -49,10 +49,10 @@ export class MigracaoProcessosController {
   }
 
   @Post('importacoes')
-  async iniciarImportacao(@AtorAtual() ator: Ator, @Body() corpo: { numeros_controle?: string[] }) {
+  async iniciarImportacao(@AtorAtual() ator: Ator, @Body() corpo: { numeros_controle?: string[]; confirmados?: string[] }) {
     const orgaoId = this.orgao(ator);
     const u = ator.usuarioId ? await this.usuarios.findOne({ where: { id: ator.usuarioId } }) : null;
-    return this.servico.iniciarImportacao(ator, orgaoId, u?.nome || 'Conta do órgão', corpo?.numeros_controle);
+    return this.servico.iniciarImportacao(ator, orgaoId, u?.nome || 'Conta do órgão', corpo?.numeros_controle, corpo?.confirmados);
   }
 
   @Get('importacoes/:id')
@@ -78,10 +78,10 @@ export class MigracaoProcessosController {
   }
 
   @Post('contratos/importacoes')
-  async iniciarImportacaoContratos(@AtorAtual() ator: Ator, @Body() corpo: { numeros_controle?: string[] }) {
+  async iniciarImportacaoContratos(@AtorAtual() ator: Ator, @Body() corpo: { numeros_controle?: string[]; confirmados?: string[] }) {
     const orgaoId = this.orgao(ator);
     const u = ator.usuarioId ? await this.usuarios.findOne({ where: { id: ator.usuarioId } }) : null;
-    return this.contratos.iniciarImportacao(ator, orgaoId, u?.nome || 'Conta do órgão', corpo?.numeros_controle);
+    return this.contratos.iniciarImportacao(ator, orgaoId, u?.nome || 'Conta do órgão', corpo?.numeros_controle, corpo?.confirmados);
   }
 
   @Get('contratos/importacoes/:id')

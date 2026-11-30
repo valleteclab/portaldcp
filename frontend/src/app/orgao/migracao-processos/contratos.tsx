@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 
 interface Linha {
   numero_controle: string
@@ -39,6 +40,7 @@ interface Linha {
   link: string
   importavel: boolean
   motivo: string | null
+  possivel_duplicado: { id: string; numero: string; motivo: string } | null
   ja_importado: { contrato_id: string; numero_contrato: string } | null
 }
 interface Busca { id: string; cnpj: string; ano: number; status: "EXECUTANDO" | "CONCLUIDA"; lidos: number; falha: string | null; linhas: Linha[] }
@@ -69,6 +71,7 @@ export function AbaContratos() {
   const [marcadas, setMarcadas] = useState<Set<string>>(new Set())
   const [importacao, setImportacao] = useState<Importacao | null>(null)
   const [enviando, setEnviando] = useState(false)
+  const [confirmar, setConfirmar] = useState(false)
   const [historico, setHistorico] = useState<Historico[]>([])
   const [unidade, setUnidade] = useState("")
   const [filtro, setFiltro] = useState<Filtro>("VIGENTES")
@@ -126,12 +129,20 @@ export function AbaContratos() {
   const vigentes = useMemo(() => todas.filter((l) => l.vigente).length, [todas])
 
   const alternar = (n: string) => setMarcadas((m) => { const s = new Set(m); if (s.has(n)) s.delete(n); else s.add(n); return s })
-  const marcarTodas = () => setMarcadas(marcadas.size ? new Set() : new Set(importaveis.slice(0, maxPorVez).map((l) => l.numero_controle)))
+  const marcarTodas = () => setMarcadas(marcadas.size ? new Set() : new Set(importaveis.filter((l) => !l.possivel_duplicado).slice(0, maxPorVez).map((l) => l.numero_controle)))
 
-  const importar = async () => {
+  // Marcados que parecem já estar cadastrados à mão: só entram com confirmação
+  const suspeitas = useMemo(() => linhas.filter((l) => marcadas.has(l.numero_controle) && l.possivel_duplicado), [linhas, marcadas])
+
+  const importar = async (confirmado = false) => {
+    if (suspeitas.length && !confirmado) {
+      setConfirmar(true)
+      return
+    }
+    setConfirmar(false)
     setEnviando(true)
     try {
-      setImportacao(await pedir<Importacao>("/contratos/importacoes", { numeros_controle: [...marcadas] }))
+      setImportacao(await pedir<Importacao>("/contratos/importacoes", { numeros_controle: [...marcadas], confirmados: suspeitas.map((l) => l.numero_controle) }))
       setMarcadas(new Set())
     } catch (e) {
       toast.error((e as Error).message)
@@ -142,6 +153,27 @@ export function AbaContratos() {
 
   return (
     <div className="space-y-6">
+      <AlertDialog open={confirmar} onOpenChange={setConfirmar}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{suspeitas.length} contrato(s) parece(m) já estar cadastrado(s)</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm text-slate-600">
+                <p>Importar mesmo assim cria um registro em duplicidade. Confira antes:</p>
+                <ul className="list-disc space-y-1 pl-5">
+                  {suspeitas.slice(0, 8).map((l) => (
+                    <li key={l.numero_controle}><b>{l.possivel_duplicado?.numero}</b> — {l.possivel_duplicado?.motivo}</li>
+                  ))}
+                </ul>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Voltar e desmarcar</AlertDialogCancel>
+            <AlertDialogAction onClick={() => importar(true)}>Importar mesmo assim</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <div className="rounded-lg border bg-white p-4">
         <div className="flex flex-wrap items-end gap-4">
           <div className="w-56">
@@ -224,7 +256,7 @@ export function AbaContratos() {
                 </select>
               )}
               <Button variant="outline" size="sm" onClick={marcarTodas} disabled={!importaveis.length || importando}>{marcadas.size ? "Desmarcar todos" : "Marcar todos"}</Button>
-              <Button onClick={importar} disabled={!marcadas.size || marcadas.size > maxPorVez || enviando || importando}>
+              <Button onClick={() => importar()} disabled={!marcadas.size || marcadas.size > maxPorVez || enviando || importando}>
                 {enviando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <DownloadCloud className="mr-2 h-4 w-4" />}
                 Importar {marcadas.size || ""} contrato(s)
               </Button>
@@ -264,6 +296,14 @@ export function AbaContratos() {
                           <div className="text-xs text-slate-500">{l.categoria}{l.tipo && !/contrato/i.test(l.tipo) ? ` · ${l.tipo}` : ""}</div>
                           {unidades.length > 1 && l.unidade && <div className="text-xs text-slate-500">{l.unidade}</div>}
                           {l.link && <a href={l.link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-blue-700 hover:underline">ver no PNCP <ExternalLink className="h-3 w-3" /></a>}
+                          {/* na primeira coluna: a última some em tela estreita, e este aviso não pode sumir */}
+                          {l.possivel_duplicado && !feito && (
+                            <div className="mt-1 max-w-[16rem] rounded border border-amber-200 bg-amber-50 p-1.5 text-xs text-amber-900">
+                              <b>Possível duplicado:</b>{" "}
+                              <Link href={`/orgao/contratos/${l.possivel_duplicado.id}`} target="_blank" className="underline">contrato {l.possivel_duplicado.numero}</Link>
+                              <div>{l.possivel_duplicado.motivo}</div>
+                            </div>
+                          )}
                         </td>
                         <td className="p-3 align-top">
                           <div>{l.fornecedor}</div>
