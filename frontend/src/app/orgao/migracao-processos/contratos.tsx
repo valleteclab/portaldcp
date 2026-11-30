@@ -296,6 +296,14 @@ export function AbaContratos() {
                           <div className="text-xs text-slate-500">{l.categoria}{l.tipo && !/contrato/i.test(l.tipo) ? ` · ${l.tipo}` : ""}</div>
                           {unidades.length > 1 && l.unidade && <div className="text-xs text-slate-500">{l.unidade}</div>}
                           {l.link && <a href={l.link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-blue-700 hover:underline">ver no PNCP <ExternalLink className="h-3 w-3" /></a>}
+                          {/* na primeira coluna: a última some em tela estreita, e este aviso não pode sumir */}
+                          {l.possivel_duplicado && !feito && (
+                            <div className="mt-1 max-w-[16rem] rounded border border-amber-200 bg-amber-50 p-1.5 text-xs text-amber-900">
+                              <b>Possível duplicado:</b>{" "}
+                              <Link href={`/orgao/contratos/${l.possivel_duplicado.id}`} target="_blank" className="underline">contrato {l.possivel_duplicado.numero}</Link>
+                              <div>{l.possivel_duplicado.motivo}</div>
+                            </div>
+                          )}
                         </td>
                         <td className="p-3 align-top">
                           <div>{l.fornecedor}</div>
@@ -313,12 +321,6 @@ export function AbaContratos() {
                             <Link href={`/orgao/contratos/${feito.contrato_id}`} className="text-emerald-700 hover:underline">Já importado: contrato {feito.numero_contrato}</Link>
                           ) : !l.importavel && l.motivo ? (
                             <span className="text-slate-500">{l.motivo}</span>
-                          ) : l.possivel_duplicado ? (
-                            <div className="rounded border border-amber-200 bg-amber-50 p-1.5 text-amber-900">
-                              <b>Possível duplicado:</b>{" "}
-                              <Link href={`/orgao/contratos/${l.possivel_duplicado.id}`} target="_blank" className="underline">contrato {l.possivel_duplicado.numero}</Link>
-                              <div>{l.possivel_duplicado.motivo}</div>
-                            </div>
                           ) : l.processo_importado ? (
                             <Link href={`/orgao/licitacoes/${l.processo_importado.licitacao_id}`} className="text-blue-700 hover:underline">Processo {l.processo_importado.numero_processo} (já no sistema)</Link>
                           ) : l.numero_controle_compra ? (
