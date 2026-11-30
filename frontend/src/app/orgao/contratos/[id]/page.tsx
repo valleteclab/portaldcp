@@ -57,6 +57,8 @@ import {
   ClipboardList,
   ExternalLink,
   Calculator,
+  Ruler,
+  Undo2,
 } from 'lucide-react'
 import { API_URL, authFetch } from '@/lib/api'
 import { formatarModalidadeLicitacao } from '@/lib/utils'
@@ -120,6 +122,23 @@ interface ItemContrato {
   lote_descricao?: string
   codigo_catalogo?: string
   codigo_catalogo_proprio?: string
+  /** Item de serviço pago por medição (contrato por item e quantidade) */
+  pagamento_por_medicao?: boolean
+}
+
+interface PreviaItensPorMedicao {
+  pode: boolean
+  itens: { id: string; numero_item: number; descricao: string; quantidade_reservada: number; motivo: string | null }[]
+  ordens: {
+    requisicao_id: string
+    requisicao_numero: string
+    ordem_id: string | null
+    ordem_numero: string | null
+    data_emissao: string | null
+    valor_total: number
+    itens_numeros: number[]
+    motivo: string | null
+  }[]
 }
 
 interface Contrato {
@@ -433,6 +452,12 @@ export default function DetalheContratoOrgaoPage() {
   const [salvandoProcessoPortal, setSalvandoProcessoPortal] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadingAction, setLoadingAction] = useState(false)
+  // Itens pagos por medição (contrato por item e quantidade)
+  const [itensParaMedicao, setItensParaMedicao] = useState<string[]>([])
+  const [modalMedicaoItens, setModalMedicaoItens] = useState(false)
+  const [previaMedicao, setPreviaMedicao] = useState<PreviaItensPorMedicao | null>(null)
+  const [carregandoPreviaMedicao, setCarregandoPreviaMedicao] = useState(false)
+  const [aplicandoMedicaoItens, setAplicandoMedicaoItens] = useState(false)
   
   const [paginaItens, setPaginaItens] = useState(1)
   const itensPorPagina = 15
@@ -1219,6 +1244,9 @@ export default function DetalheContratoOrgaoPage() {
         if (contrato?.categoria === 'COMPRAS' && contrato?.modalidade_execucao === 'ITEM_QUANTIDADE') {
           payload.tipo_item = novoItem.tipo_item
         }
+        if (novoItem.unidade_medida !== editandoItem.unidade_medida) {
+          payload.unidade_medida = novoItem.unidade_medida
+        }
         const res = await authFetch(`${API_URL}/api/almoxarifado/itens-contrato/${editandoItem.id}`, {
           method: 'PUT',
           body: JSON.stringify(payload),
@@ -1383,6 +1411,81 @@ export default function DetalheContratoOrgaoPage() {
     } catch (error) {
       console.error('Erro ao remover item:', error)
       toast.error('Erro ao remover item')
+    } finally {
+      setLoadingAction(false)
+    }
+  }
+
+  // ── Itens pagos por medição ──────────────────────────────────────────────
+  const itemPodeIrParaMedicao = (item: ItemContrato) =>
+    item.unidade_medida === 'SERVICO' && !item.pagamento_por_medicao && Number(item.quantidade_entregue) === 0
+
+  const alternarItemParaMedicao = (itemId: string) =>
+    setItensParaMedicao((atual) => (atual.includes(itemId) ? atual.filter((i) => i !== itemId) : [...atual, itemId]))
+
+  const abrirModalMedicaoItens = async () => {
+    setModalMedicaoItens(true)
+    setPreviaMedicao(null)
+    setCarregandoPreviaMedicao(true)
+    try {
+      const res = await authFetch(
+        `${API_URL}/api/contratos/${id}/itens-por-medicao/previa?itens=${encodeURIComponent(itensParaMedicao.join(','))}`,
+      )
+      const dados = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(dados.message || 'Não foi possível conferir os itens')
+        setModalMedicaoItens(false)
+        return
+      }
+      setPreviaMedicao(dados)
+    } finally {
+      setCarregandoPreviaMedicao(false)
+    }
+  }
+
+  const confirmarItensPorMedicao = async () => {
+    setAplicandoMedicaoItens(true)
+    try {
+      const res = await authFetch(`${API_URL}/api/contratos/${id}/itens-por-medicao`, {
+        method: 'POST',
+        body: JSON.stringify({ item_ids: itensParaMedicao }),
+      })
+      const dados = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        toast.error(dados.message || 'Não foi possível passar os itens para medição')
+        return
+      }
+      toast.success(
+        dados.ordens?.length
+          ? `Itens passados para medição com a ${dados.ordens.join(', ')}`
+          : 'Itens passados para medição',
+      )
+      setModalMedicaoItens(false)
+      setItensParaMedicao([])
+      carregarDados()
+    } finally {
+      setAplicandoMedicaoItens(false)
+    }
+  }
+
+  const voltarItemParaOrdem = async (item: ItemContrato) => {
+    if (
+      !(await confirmarAcao({
+        titulo: 'Voltar para ordem de fornecimento',
+        mensagem: `O item ${item.numero_item} sai do cronograma da medição e volta a ser pedido por ordem de fornecimento. Só é possível enquanto ele não estiver em ordem de serviço nem em medição.`,
+      }))
+    )
+      return
+    setLoadingAction(true)
+    try {
+      const res = await authFetch(`${API_URL}/api/contratos/${id}/itens-por-medicao/${item.id}`, { method: 'DELETE' })
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}))
+        toast.error(err.message || 'Não foi possível voltar o item')
+      } else {
+        toast.success(`Item ${item.numero_item} voltou para ordem de fornecimento`)
+        carregarDados()
+      }
     } finally {
       setLoadingAction(false)
     }
@@ -1649,6 +1752,12 @@ export default function DetalheContratoOrgaoPage() {
   }
 
   const diasRestantes = calcularDiasRestantes(contrato.data_vigencia_fim)
+  // Contrato por item e quantidade ganha a aba Medição quando tem item pago por medição
+  const temItensPorMedicao = (contrato.itens || []).some((i) => i.pagamento_por_medicao)
+  const podeMedirItens = contrato.modalidade_execucao === 'ITEM_QUANTIDADE'
+  const temMedicao =
+    ['MEDICAO', 'CONTINUADO', 'LICENCA'].includes(contrato.modalidade_execucao || '') ||
+    (contrato.modalidade_execucao === 'ITEM_QUANTIDADE' && temItensPorMedicao)
   const StatusIcon = STATUS_CONTRATO[contrato.status as keyof typeof STATUS_CONTRATO]?.icon || Clock
 
   return (
@@ -1798,7 +1907,7 @@ export default function DetalheContratoOrgaoPage() {
           {(!contrato.modalidade_execucao || contrato.modalidade_execucao === 'ITEM_QUANTIDADE' || (contrato.itens?.length || 0) > 0) && (
             <TabsTrigger value="itens">Itens ({contrato.itens?.length || 0})</TabsTrigger>
           )}
-          {['MEDICAO', 'CONTINUADO', 'LICENCA'].includes(contrato.modalidade_execucao || '') && (
+          {temMedicao && (
             <TabsTrigger value="medicao">Medição</TabsTrigger>
           )}
           {contrato.modalidade_execucao === 'CONTINUADO' && (
@@ -2211,9 +2320,21 @@ export default function DetalheContratoOrgaoPage() {
                   <Trash2 className="w-4 h-4 mr-2" />Excluir todos os itens
                 </Button>
               )}
+              {podeMedirItens && itensParaMedicao.length > 0 && (
+                <Button variant="outline" className="text-blue-700 border-blue-300 hover:bg-blue-50" onClick={abrirModalMedicaoItens}>
+                  <Ruler className="w-4 h-4 mr-2" />Pagar por medição ({itensParaMedicao.length})
+                </Button>
+              )}
               <Button onClick={abrirModalNovoItem}><Plus className="w-4 h-4 mr-2" />Adicionar Item</Button>
             </div>
           </div>
+
+          {podeMedirItens && (contrato.itens || []).some((i) => i.unidade_medida === 'SERVICO' || i.pagamento_por_medicao) && (
+            <p className="text-sm text-gray-600 -mt-3">
+              Itens com unidade <strong>Serviço</strong> podem ser pagos por medição: selecione-os e use <strong>Pagar por medição</strong>.
+              Os demais continuam por ordem de fornecimento.
+            </p>
+          )}
 
           {(!contrato.itens || contrato.itens.length === 0) ? (
             <Card>
@@ -2240,6 +2361,7 @@ export default function DetalheContratoOrgaoPage() {
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b bg-gray-50">
+                        {podeMedirItens && <th className="py-3 pl-3 w-6" aria-label="Selecionar para medição"></th>}
                         <th className="text-left py-3 px-3">#</th>
                         <th className="text-left py-3 px-3">Lote</th>
                         <th className="text-left py-3 px-3">Descrição</th>
@@ -2250,6 +2372,7 @@ export default function DetalheContratoOrgaoPage() {
                         <th className="text-right py-3 px-3">Saldo</th>
                         <th className="text-right py-3 px-3">Valor Unit.</th>
                         <th className="text-right py-3 px-3">Valor Total</th>
+                        {podeMedirItens && <th className="text-center py-3 px-3">Pagamento</th>}
                         <th className="text-center py-3 px-3">Ações</th>
                       </tr>
                     </thead>
@@ -2257,7 +2380,18 @@ export default function DetalheContratoOrgaoPage() {
                       {contrato.itens
                         .slice((paginaItens - 1) * itensPorPagina, paginaItens * itensPorPagina)
                         .map((item) => (
-                        <tr key={item.id} className="border-b hover:bg-gray-50">
+                        <tr key={item.id} className={`border-b hover:bg-gray-50 ${itensParaMedicao.includes(item.id) ? 'bg-blue-50' : ''}`}>
+                          {podeMedirItens && (
+                            <td className="py-3 pl-3">
+                              {itemPodeIrParaMedicao(item) && (
+                                <Checkbox
+                                  checked={itensParaMedicao.includes(item.id)}
+                                  onCheckedChange={() => alternarItemParaMedicao(item.id)}
+                                  aria-label={`Selecionar item ${item.numero_item} para medição`}
+                                />
+                              )}
+                            </td>
+                          )}
                           <td className="py-3 px-3 font-medium">{item.numero_item}</td>
                           <td className="py-3 px-3 text-xs">
                             {item.lote_numero ? (
@@ -2280,18 +2414,37 @@ export default function DetalheContratoOrgaoPage() {
                           <td className="py-3 px-3 text-right text-yellow-600">{Number(item.quantidade_empenhada).toLocaleString('pt-BR')}</td>
                           <td className="py-3 px-3 text-right text-green-600">{Number(item.quantidade_entregue).toLocaleString('pt-BR')}</td>
                           <td className="py-3 px-3 text-right font-medium">
-                            <span className={Number(item.saldo_disponivel) <= 0 ? 'text-red-600' : ''}>{Number(item.saldo_disponivel).toLocaleString('pt-BR')}</span>
+                            {item.pagamento_por_medicao ? (
+                              <span className="text-gray-400" title="O saldo deste item está no cronograma da aba Medição">—</span>
+                            ) : (
+                              <span className={Number(item.saldo_disponivel) <= 0 ? 'text-red-600' : ''}>{Number(item.saldo_disponivel).toLocaleString('pt-BR')}</span>
+                            )}
                           </td>
                           <td className="py-3 px-3 text-right">{formatarMoeda(item.valor_unitario)}</td>
                           <td className="py-3 px-3 text-right font-semibold">{formatarMoeda(item.valor_total)}</td>
+                          {podeMedirItens && (
+                            <td className="py-3 px-3 text-center">
+                              {item.pagamento_por_medicao ? (
+                                <Badge className="bg-blue-100 text-blue-800 hover:bg-blue-100 text-xs whitespace-nowrap">Medição</Badge>
+                              ) : (
+                                <Badge variant="outline" className="text-xs text-gray-500 whitespace-nowrap">Ordem de fornecimento</Badge>
+                              )}
+                            </td>
+                          )}
                           <td className="py-3 px-3 text-center">
                             <div className="flex items-center justify-center gap-1">
                               <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={() => abrirModalEditarItem(item)} title="Editar">
                                 <Pencil className="w-4 h-4" />
                               </Button>
-                              <Button variant="ghost" size="sm" className="h-8 w-8 p-0 text-red-500 hover:text-red-700" onClick={() => handleRemoverItem(item.id, item.descricao)} title="Remover">
-                                <Trash2 className="w-4 h-4" />
-                              </Button>
+                              {item.pagamento_por_medicao ? (
+                                <Button variant="ghost" size="sm" className="h-8 w-8 p-0 text-blue-600 hover:text-blue-800" onClick={() => voltarItemParaOrdem(item)} title="Voltar para ordem de fornecimento">
+                                  <Undo2 className="w-4 h-4" />
+                                </Button>
+                              ) : (
+                                <Button variant="ghost" size="sm" className="h-8 w-8 p-0 text-red-500 hover:text-red-700" onClick={() => handleRemoverItem(item.id, item.descricao)} title="Remover">
+                                  <Trash2 className="w-4 h-4" />
+                                </Button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -2299,19 +2452,19 @@ export default function DetalheContratoOrgaoPage() {
                     </tbody>
                     <tfoot className="bg-gray-50 font-medium">
                       <tr>
-                        <td colSpan={9} className="py-3 px-3 text-right">Total do Contrato (itens):</td>
+                        <td colSpan={podeMedirItens ? 10 : 9} className="py-3 px-3 text-right">Total do Contrato (itens):</td>
                         <td className="py-3 px-3 text-right font-bold text-blue-600">
                           {formatarMoeda(contrato.itens.reduce((acc, item) => acc + Number(item.valor_total), 0))}
                         </td>
-                        <td></td>
+                        <td colSpan={podeMedirItens ? 2 : 1}></td>
                       </tr>
                       {contrato.saldo_total_em_valor !== undefined && (
                         <tr>
-                          <td colSpan={9} className="py-3 px-3 text-right">Saldo Disponível Total:</td>
+                          <td colSpan={podeMedirItens ? 10 : 9} className="py-3 px-3 text-right">Saldo Disponível Total:</td>
                           <td className="py-3 px-3 text-right font-bold text-purple-600">
                             {formatarMoeda(contrato.saldo_total_em_valor)}
                           </td>
-                          <td></td>
+                          <td colSpan={podeMedirItens ? 2 : 1}></td>
                         </tr>
                       )}
                     </tfoot>
@@ -2567,7 +2720,7 @@ export default function DetalheContratoOrgaoPage() {
           </Card>
         </TabsContent>
 
-        {['MEDICAO', 'CONTINUADO', 'LICENCA'].includes(contrato.modalidade_execucao || '') && (
+        {temMedicao && (
           <TabsContent value="medicao">
             <TabMedicao contratoId={contrato.id} valorGlobal={Number(contrato.valor_global)} modalidade={contrato.modalidade_execucao} contrato={contrato} isAdmin={isAdmin} />
           </TabsContent>
@@ -3670,6 +3823,79 @@ export default function DetalheContratoOrgaoPage() {
         </DialogContent>
       </Dialog>
 
+      <Dialog open={modalMedicaoItens} onOpenChange={(aberto) => !aplicandoMedicaoItens && setModalMedicaoItens(aberto)}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Pagar por medição — {itensParaMedicao.length} {itensParaMedicao.length === 1 ? 'item' : 'itens'}</DialogTitle>
+            <DialogDescription>
+              Os itens entram no cronograma da aba Medição com a mesma quantidade e o mesmo preço, e deixam de ser
+              pedidos por ordem de fornecimento. O boletim será por quantidade.
+            </DialogDescription>
+          </DialogHeader>
+          {carregandoPreviaMedicao || !previaMedicao ? (
+            <div className="flex items-center gap-2 py-6 text-sm text-gray-500">
+              <Loader2 className="w-4 h-4 animate-spin" />Conferindo os itens e as ordens…
+            </div>
+          ) : (
+            <div className="space-y-4 text-sm">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-md border bg-gray-50 px-3 py-2">
+                  <p className="text-xs uppercase tracking-wide text-gray-500">Itens</p>
+                  <p className="font-semibold">{previaMedicao.itens.map((i) => i.numero_item).sort((a, b) => a - b).join(', ')}</p>
+                </div>
+                <div className="rounded-md border bg-gray-50 px-3 py-2">
+                  <p className="text-xs uppercase tracking-wide text-gray-500">Valor a medir</p>
+                  <p className="font-semibold">
+                    {formatarMoeda(
+                      (contrato.itens || [])
+                        .filter((i) => itensParaMedicao.includes(i.id))
+                        .reduce((soma, i) => soma + Number(i.valor_total), 0),
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              {previaMedicao.ordens.map((o) => (
+                <div
+                  key={o.requisicao_id}
+                  className={`rounded-md px-3 py-2 ${o.motivo ? 'bg-amber-50 text-amber-900' : 'bg-blue-50 text-blue-900'}`}
+                >
+                  {o.motivo ? (
+                    <p>{o.motivo}</p>
+                  ) : (
+                    <>
+                      <p className="font-semibold">Passar a {o.ordem_numero} para medição</p>
+                      <p>
+                        Itens {o.itens_numeros.join(', ')} já estão nesta ordem
+                        {o.data_emissao ? `, emitida em ${formatarData(o.data_emissao)}` : ''}, de {formatarMoeda(o.valor_total)}.
+                        A ordem continua valendo com a mesma assinatura e data; o fornecedor passa a lançar a nota pela
+                        medição, e não mais pela ordem.
+                      </p>
+                    </>
+                  )}
+                </div>
+              ))}
+
+              {previaMedicao.itens.filter((i) => i.motivo).map((i) => (
+                <div key={i.id} className="rounded-md bg-amber-50 px-3 py-2 text-amber-900">{i.motivo}</div>
+              ))}
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setModalMedicaoItens(false)} disabled={aplicandoMedicaoItens}>Voltar</Button>
+            <Button
+              onClick={confirmarItensPorMedicao}
+              disabled={!previaMedicao?.pode || aplicandoMedicaoItens || carregandoPreviaMedicao}
+            >
+              {aplicandoMedicaoItens && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+              {previaMedicao?.ordens?.length
+                ? `Passar ${previaMedicao.ordens.map((o) => o.ordem_numero).join(', ')} para medição`
+                : 'Confirmar'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={modalItem} onOpenChange={setModalItem}>
         <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
@@ -3757,7 +3983,7 @@ export default function DetalheContratoOrgaoPage() {
             <div className="grid grid-cols-3 gap-4">
               <div className="space-y-2">
                 <Label>Unidade de Medida *</Label>
-                <Select value={novoItem.unidade_medida} onValueChange={(v) => setNovoItem({...novoItem, unidade_medida: v})} disabled={!!editandoItem}>
+                <Select value={novoItem.unidade_medida} onValueChange={(v) => setNovoItem({...novoItem, unidade_medida: v})} disabled={!!editandoItem && (Number(editandoItem.quantidade_entregue) > 0 || !!editandoItem.pagamento_por_medicao)}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {UNIDADES_MEDIDA.map(u => <SelectItem key={u.value} value={u.value}>{u.label}</SelectItem>)}

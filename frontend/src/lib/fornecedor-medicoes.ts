@@ -6,6 +6,7 @@ export interface FornecedorContratoBase {
   ano?: number
   status: string
   categoria?: string
+  modalidade_execucao?: string
   objeto: string
   valor_global: number
   data_vigencia_inicio?: string

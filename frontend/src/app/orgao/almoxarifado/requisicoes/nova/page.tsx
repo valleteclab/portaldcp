@@ -202,6 +202,8 @@ interface ItemContrato {
   quantidade_empenhada: number;
   quantidade_entregue: number;
   saldo_disponivel: number;
+  /** Pago por medição: o saldo está no cronograma, não vale para requisição */
+  pagamento_por_medicao?: boolean;
 }
 
 interface ItemRequisicao {
@@ -1238,8 +1240,14 @@ function NovaRequisicaoForm() {
         `${API_URL}/api/almoxarifado/contratos/${contratoSelecionado.id}/itens`
       );
       if (response.ok) {
-        const data = await response.json();
-        setItensContrato(data);
+        const data: ItemContrato[] = await response.json();
+        // Item pago por medição sai pela Ordem de Serviço da aba Medição:
+        // aqui ele aparece travado, sem saldo
+        setItensContrato(
+          (data || []).map((item) =>
+            item.pagamento_por_medicao ? { ...item, saldo_disponivel: 0 } : item,
+          ),
+        );
       }
     } catch (error) {
       console.error('Erro ao carregar itens:', error);
@@ -2653,6 +2661,11 @@ function NovaRequisicaoForm() {
                       </TableCell>
                       <TableCell className="max-w-[300px]">
                         <span className="whitespace-normal break-words text-sm">{item.descricao}</span>
+                        {item.pagamento_por_medicao && (
+                          <Badge variant="outline" className="ml-2 border-blue-200 bg-blue-50 text-blue-700 text-[10px]">
+                            Pago por medição
+                          </Badge>
+                        )}
                       </TableCell>
                       <TableCell className="text-muted-foreground">{item.unidade_medida}</TableCell>
                       <TableCell className="text-right">
