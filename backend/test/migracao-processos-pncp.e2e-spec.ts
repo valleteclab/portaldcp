@@ -168,6 +168,10 @@ describe('Migração de processos (PNCP em lote)', () => {
     expect(l).toMatchObject({ orgao_id: A.id, numero_processo: '7/2025', modalidade: 'PREGAO_ELETRONICO', selecao_externa: true, plataforma_externa: 'plataforma-exemplo.com.br' });
     expect(l.link_pncp).toBe(`https://pncp.gov.br/app/editais/${CNPJ}/2025/7`);
     expect(l.fase).toBe('ADJUDICACAO');
+    // na tramitação o processo migrado entra ENCERRADO: não fica pendente com quem importou
+    const [proc] = await ctx.dataSource.query(`SELECT situacao::text AS situacao, motivo_encerramento FROM processos WHERE referencia_id::text = $1`, [licitacaoId]);
+    expect(proc).toMatchObject({ situacao: 'ENCERRADO' });
+    expect(proc.motivo_encerramento).toMatch(/migrado do PNCP/);
 
     const itens = await ctx.dataSource.query(
       `SELECT i.numero_item, i.quantidade, i.valor_unitario_estimado, i.valor_unitario_homologado, f.cpf_cnpj

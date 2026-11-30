@@ -378,6 +378,26 @@ export class MigracaoProcessosService {
     return { arquivos, pecas, publicados: noPncp, aproveitados };
   }
 
+  /**
+   * O processo migrado tramitou FORA do sistema: na tramitação ele entra
+   * encerrado. Sem isso ficava "sob a responsabilidade" de quem importou,
+   * pedindo para ser enviado ao próximo setor — dezenas de pendências falsas.
+   * Os atos da contratação (resultado, homologação, contrato) não dependem
+   * disso e continuam na tela da licitação. Idempotente; sem `licitacaoId`
+   * acerta todos os já migrados do órgão.
+   */
+  async encerrarTramitacaoDosMigrados(orgaoId: string, licitacaoId?: string): Promise<void> {
+    await this.ds
+      .query(
+        `UPDATE processos p SET situacao = 'ENCERRADO', encerrado_em = now(), motivo_encerramento = $2
+          WHERE p.orgao_id::text = $1 AND p.situacao::text = 'ABERTO' AND p.referencia_tipo::text = 'LICITACAO'
+            AND ($3::text IS NULL OR p.referencia_id::text = $3)
+            AND EXISTS (SELECT 1 FROM migracao_processos_importados m WHERE m.orgao_id::text = $1 AND m.licitacao_id::text = p.referencia_id::text)`,
+        [orgaoId, 'Processo migrado do PNCP: tramitou fora do sistema. Os atos da contratação seguem na tela da licitação.', licitacaoId ?? null],
+      )
+      .catch((e) => this.logger.warn(`Tramitação dos migrados não encerrada: ${e?.message}`));
+  }
+
   /** Fornecedor pelo CNPJ/CPF: o do cadastro, ou um cadastro rápido com o nome que veio do PNCP. */
   async fornecedorDoDocumento(documento: string, nome: string | null | undefined): Promise<string> {
     const doc = soDigitos(documento);
@@ -535,6 +555,7 @@ export class MigracaoProcessosService {
       documentos: criado.juntadas?.length ?? 0, documentos_no_pncp: publicados, arquivos_aproveitados: aproveitados, valor_estimado: Number(c.valorTotalEstimado) || 0, valor_homologado: Number(c.valorTotalHomologado) || 0, link, avisos,
     };
     await this.repo.save(this.repo.create({ orgao_id: orgaoId, numero_controle_pncp: numeroControle, licitacao_id: licitacaoId, numero_processo: criado.numero_processo || numeroProcesso, resumo, importado_por: nomeDeQuem }));
+    await this.encerrarTramitacaoDosMigrados(orgaoId, licitacaoId);
     this.logger.log(`PNCP ${numeroControle} importado como ${criado.numero_processo} (${itens.length} itens, ${comVencedor} com vencedor, ${resumo.documentos} peças)`);
     return { licitacao_id: licitacaoId, numero_processo: criado.numero_processo || numeroProcesso, resumo };
   }
