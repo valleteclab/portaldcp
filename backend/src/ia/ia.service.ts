@@ -1,3 +1,4 @@
+import Anthropic from '@anthropic-ai/sdk';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SystemConfigService } from '../system-config/system-config.service';
@@ -733,6 +734,51 @@ Gere a versão revisada e melhorada:`;
     }
   }
 
+  /**
+   * Leitura de PDF/imagem pela API da Anthropic (SDK oficial). O raciocínio do
+   * modelo conta no teto de saída, por isso a folga sobre o que o chamador pediu.
+   */
+  private async lerArquivoPelaAnthropic(
+    apiKey: string,
+    instrucoes: string,
+    arquivoBase64?: string,
+    mimeType?: string,
+    textoExtraido?: string,
+    maxTokens = 4000,
+  ): Promise<string> {
+    const client = new Anthropic({ apiKey });
+    const model = this.configService.get<string>('ANTHROPIC_MODELO') || 'claude-opus-5-5';
+    const content: Anthropic.Beta.BetaContentBlockParam[] = [];
+    if (arquivoBase64 && mimeType === 'application/pdf') {
+      content.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: arquivoBase64 } });
+    } else if (arquivoBase64 && mimeType) {
+      content.push({ type: 'image', source: { type: 'base64', media_type: mimeType as 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp', data: arquivoBase64 } });
+    }
+    content.push({ type: 'text', text: instrucoes + (!arquivoBase64 && textoExtraido ? '\n\nCONTEÚDO DO CONTRATO:\n' + textoExtraido : '') });
+    try {
+      const resposta = await client.beta.messages
+        .stream({
+          model,
+          max_tokens: maxTokens + 8000,
+          betas: ['server-side-fallback-2026-07-01'],
+          fallbacks: 'default',
+          output_config: { effort: 'medium' },
+          messages: [{ role: 'user', content }],
+        })
+        .finalMessage();
+      if (resposta.stop_reason === 'refusal') throw new Error('A IA recusou a leitura deste arquivo.');
+      if (resposta.stop_reason === 'max_tokens') {
+        this.logger.warn(`[chatComArquivo] resposta truncada pelo limite de tokens — a lista extraída pode estar incompleta`);
+      }
+      return resposta.content.map((b) => (b.type === 'text' ? b.text : '')).join('');
+    } catch (error) {
+      if (error instanceof Anthropic.RateLimitError) this.logger.warn('[chatComArquivo] Anthropic: limite de requisições atingido');
+      else if (error instanceof Anthropic.APIError) this.logger.error(`[chatComArquivo] Anthropic: erro ${error.status} — ${error.message}`);
+      else this.logger.error(`[chatComArquivo] Anthropic: ${(error as Error)?.message}`);
+      throw error;
+    }
+  }
+
   async chatComArquivoComMaxTokens(
     systemPrompt: string,
     imagemBase64?: string,
@@ -750,6 +796,11 @@ Gere a versão revisada e melhorada:`;
     textoExtraido?: string,
     maxTokens = 4000,
   ): Promise<string> {
+    // Leitura de arquivo pela Anthropic direta, quando a chave dela está configurada
+    // (ANTHROPIC_API_KEY); senão segue pelo OpenRouter, como o resto do sistema.
+    const chaveAnthropic = this.configService.get<string>('ANTHROPIC_API_KEY');
+    if (chaveAnthropic) return this.lerArquivoPelaAnthropic(chaveAnthropic, systemPrompt, imagemBase64, mimeType, textoExtraido, maxTokens);
+
     const apiKey = await this.getApiKey();
     const model = await this.getModel();
 
