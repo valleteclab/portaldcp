@@ -63,8 +63,17 @@ export class Cr2Client {
     } catch {
       return null;
     }
+    // Parte das entidades publica o contrato como link do Google Drive: baixa-se o arquivo, não a página de visualização
+    const drive = destino.hostname === 'drive.google.com' ? idDoGoogleDrive(destino) : null;
+    if (drive) return this.get(`https://drive.google.com/uc?export=download&id=${drive}`, true, 2);
     const doPortal = destino.hostname === new URL(base()).hostname;
     if (!doPortal && !/(^|\.)cdn\.bubble\.io$|(^|\.)bubble\.io$|\.amazonaws\.com$/.test(destino.hostname)) return null;
     return this.get(destino.toString(), true, 2);
   }
+}
+
+/** Id do arquivo num link de visualização do Google Drive (`/file/d/<id>/view` ou `?id=<id>`). */
+export function idDoGoogleDrive(url: URL): string | null {
+  const id = url.pathname.match(/^\/file\/d\/([\w-]{10,})/)?.[1] ?? url.searchParams.get('id');
+  return id && /^[\w-]{10,}$/.test(id) ? id : null;
 }
