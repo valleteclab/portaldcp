@@ -1107,6 +1107,34 @@ export class ModalidadesContratoController {
     return this.medicaoService.corrigirDatasAssinaturas(medicaoId, body, fiscalNome, orgaoId);
   }
 
+  /**
+   * Remove uma assinatura do boletim (não a do fornecedor), com motivo.
+   * Só quem pode cancelar/estornar.
+   * POST /api/contratos/medicoes/:medicaoId/assinaturas/:assinaturaId/remover
+   */
+  @Post('medicoes/:medicaoId/assinaturas/:assinaturaId/remover')
+  async removerAssinaturaMedicao(
+    @Param('medicaoId') medicaoId: string,
+    @Param('assinaturaId') assinaturaId: string,
+    @Body() body: { motivo?: string },
+    @Req() request: { user: JwtPayload },
+  ) {
+    const usuario = await this.usuarioRepository.findOne({ where: { id: request.user.sub } });
+    if (!usuario) throw new BadRequestException('Usuário não encontrado');
+    if (!usuario.pode_cancelar_estornar) {
+      throw new BadRequestException(
+        'Você não tem permissão para esta ação. Apenas usuários autorizados a cancelar/estornar podem remover assinaturas.',
+      );
+    }
+    return this.medicaoService.removerAssinaturaMedicao(
+      medicaoId,
+      assinaturaId,
+      body?.motivo || '',
+      usuario.nome || usuario.email,
+      this.getOrgaoId(request.user),
+    );
+  }
+
   @Patch('medicoes/:medicaoId/execucao-fiscal')
   async corrigirExecucaoFiscalMedicao(
     @Param('medicaoId') medicaoId: string,

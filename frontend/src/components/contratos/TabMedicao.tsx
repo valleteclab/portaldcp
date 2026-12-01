@@ -617,6 +617,10 @@ export default function TabMedicao({
     { tipo: "erro" | "ok"; texto: string } | null
   >(null);
   const [salvandoCorrecao, setSalvandoCorrecao] = useState(false);
+  // Remoção de assinatura (trocar a fiscal que assinou por outra)
+  const [assinaturaParaRemover, setAssinaturaParaRemover] = useState<string | null>(null);
+  const [motivoRemocaoAssinatura, setMotivoRemocaoAssinatura] = useState("");
+  const [removendoAssinatura, setRemovendoAssinatura] = useState(false);
   const [pdfRegeneradoUrl, setPdfRegeneradoUrl] = useState<string | null>(null);
   const [regenerandoPdf, setRegenerandoPdf] = useState(false);
   const [itensCronoCorrigir, setItensCronoCorrigir] = useState<
@@ -1401,6 +1405,42 @@ export default function TabMedicao({
       toast.error("Erro ao salvar cabeçalho");
     } finally {
       setSalvandoCorrecao(false);
+    }
+  };
+
+  const removerAssinatura = async (assinaturaId: string, nome: string) => {
+    if (!modalCorrigir) return;
+    setAvisoAssinaturas(null);
+    setRemovendoAssinatura(true);
+    try {
+      const res = await authFetch(
+        `${API_URL}/api/contratos/medicoes/${modalCorrigir.id}/assinaturas/${assinaturaId}/remover`,
+        { method: "POST", body: JSON.stringify({ motivo: motivoRemocaoAssinatura.trim() }) },
+      );
+      const dados = await res.json().catch(() => null);
+      if (!res.ok) {
+        setAvisoAssinaturas({ tipo: "erro", texto: dados?.message || "Não foi possível remover a assinatura." });
+        return;
+      }
+      if (Array.isArray(dados)) {
+        setAssinaturasCorrigir(
+          dados.map((a: any) => ({
+            id: a.id,
+            papel: a.papel_assinante || "",
+            nome: a.usuario_nome || "",
+            data_original: a.data_assinatura,
+            nova_data: paraDatetimeLocalBrasilia(a.data_assinatura),
+          })),
+        );
+      }
+      setAssinaturaParaRemover(null);
+      setMotivoRemocaoAssinatura("");
+      setAvisoAssinaturas({
+        tipo: "ok",
+        texto: `Assinatura de ${nome} removida. Peça a assinatura da nova fiscal em "Assinaturas do boletim" (ícone de escudo) e depois use "Regenerar PDF".`,
+      });
+    } finally {
+      setRemovendoAssinatura(false);
     }
   };
 
@@ -9472,7 +9512,9 @@ export default function TabMedicao({
                   Corrija a <strong>data/hora</strong> das assinaturas digitais do boletim
                   (fuso de Brasília). Nome, papel e código de validação não mudam.
                   Depois de salvar, use <strong>Regenerar PDF</strong> para o boletim
-                  sair com as novas datas.
+                  sair com as novas datas. Para trocar quem assinou (ex.: outra fiscal),
+                  use <strong>Remover</strong> e peça a nova assinatura em
+                  <strong> Assinaturas do boletim</strong>.
                 </p>
                 {assinaturasCorrigir.length === 0 ? (
                   <p className="text-sm text-gray-400 italic py-6 text-center">
@@ -9515,6 +9557,53 @@ export default function TabMedicao({
                           </div>
                           {alterada && (
                             <span className="text-xs text-violet-700 font-medium">alterada</span>
+                          )}
+                          {a.papel !== "FORNECEDOR" && assinaturaParaRemover !== a.id && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="text-red-600 border-red-200 hover:bg-red-50"
+                              onClick={() => {
+                                setAssinaturaParaRemover(a.id);
+                                setMotivoRemocaoAssinatura("");
+                                setAvisoAssinaturas(null);
+                              }}
+                            >
+                              Remover
+                            </Button>
+                          )}
+                          {assinaturaParaRemover === a.id && (
+                            <div className="basis-full space-y-2 rounded-md border border-red-200 bg-red-50 p-3">
+                              <p className="text-sm text-red-900">
+                                Remover a assinatura de <strong>{a.nome}</strong>? O código de validação dela deixa de
+                                valer e o registro fica no histórico do contrato. Depois, peça a assinatura de quem vai
+                                assinar no lugar.
+                              </p>
+                              <Textarea
+                                rows={2}
+                                placeholder="Motivo (obrigatório). Ex.: troca da fiscal do contrato pela Portaria 123/2026."
+                                value={motivoRemocaoAssinatura}
+                                onChange={(e) => setMotivoRemocaoAssinatura(e.target.value)}
+                              />
+                              <div className="flex justify-end gap-2">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => setAssinaturaParaRemover(null)}
+                                  disabled={removendoAssinatura}
+                                >
+                                  Cancelar
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  className="bg-red-600 hover:bg-red-700"
+                                  disabled={removendoAssinatura || motivoRemocaoAssinatura.trim().length < 10}
+                                  onClick={() => removerAssinatura(a.id, a.nome)}
+                                >
+                                  {removendoAssinatura ? "Removendo..." : "Remover assinatura"}
+                                </Button>
+                              </div>
+                            </div>
                           )}
                         </div>
                       );
