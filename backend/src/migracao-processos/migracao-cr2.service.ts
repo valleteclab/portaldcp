@@ -130,24 +130,37 @@ export class MigracaoCr2Service {
     return new Map(lista.filter((l) => ok.has(l.contrato_id)).map((l) => [l.numero_controle_pncp, l]));
   }
 
-  /** Contratos do órgão que não vieram DESTE portal (cadastrados à mão ou trazidos do PNCP). */
-  private async jaNoSistema(orgaoId: string): Promise<Array<{ id: string; numero: string; documento: string; nome: string; origem_pncp: boolean }>> {
+  /** Contratos do órgão. Por padrão, só os que não vieram DESTE portal (cadastrados à mão ou trazidos do PNCP). */
+  private async jaNoSistema(orgaoId: string, todos = false): Promise<Array<{ id: string; numero: string; documento: string; nome: string; origem_pncp: boolean; valor: number; inicio: string }>> {
     return (
       await this.ds.query(
-        `SELECT c.id::text AS id, c.numero_contrato AS numero, c.fornecedor_cnpj AS documento, c.fornecedor_razao_social AS nome, c.numero_controle_pncp IS NOT NULL AS origem_pncp
+        `SELECT c.id::text AS id, c.numero_contrato AS numero, c.fornecedor_cnpj AS documento, c.fornecedor_razao_social AS nome, c.numero_controle_pncp IS NOT NULL AS origem_pncp,
+                c.valor_inicial AS valor, c.data_vigencia_inicio::text AS inicio
            FROM contratos c
           WHERE c.orgao_id::text = $1 AND c.status::text <> 'CANCELADO'
-            AND NOT EXISTS (SELECT 1 FROM migracao_contratos_importados m WHERE m.contrato_id = c.id::text AND m.numero_controle_pncp LIKE 'cr2:%')`,
-        [orgaoId],
+            AND ($2::boolean OR NOT EXISTS (SELECT 1 FROM migracao_contratos_importados m WHERE m.contrato_id = c.id::text AND m.numero_controle_pncp LIKE 'cr2:%'))`,
+        [orgaoId, todos],
       )
-    ).map((c: any) => ({ ...c, documento: soDigitos(c.documento) }));
+    ).map((c: any) => ({ ...c, documento: soDigitos(c.documento), valor: Number(c.valor) || 0, inicio: String(c.inicio ?? '').slice(0, 10) }));
   }
 
-  /** Mesmo número (tolerante) com o mesmo contratado — pelo CNPJ, ou pelo nome quando o portal não tem o CNPJ. */
+  /**
+   * É o mesmo contrato? Mesmo número (tolerante) e mesmo contratado — pelo CNPJ,
+   * ou pelo nome quando o portal não tem o CNPJ. Quando as siglas do número
+   * divergem ("014.2-PMI" × "014.02/2026-SECULT" são contratos diferentes do
+   * mesmo fornecedor), só vale se o início da vigência ou o valor coincidirem.
+   */
+  private mesmoContrato(c: ContratoCr2, e: { numero: string; documento: string; nome: string; valor: number; inicio: string }): boolean {
+    if (!numerosBatem(e.numero, c.numero, c.ano)) return false;
+    if (!(c.documento_contratado ? e.documento === c.documento_contratado : nomeChave(e.nome) === nomeChave(c.contratado))) return false;
+    const sa = siglasDoNumero(e.numero);
+    const sb = siglasDoNumero(c.numero);
+    if (!sa.size || !sb.size || [...sa].some((x) => sb.has(x))) return true;
+    return (!!c.vigencia_inicio && c.vigencia_inicio === e.inicio) || (c.valor > 0 && Math.abs(c.valor - e.valor) <= 0.01);
+  }
+
   private suspeita(c: ContratoCr2, existentes: Awaited<ReturnType<MigracaoCr2Service['jaNoSistema']>>): Suspeita | null {
-    const achado = existentes.find(
-      (e) => numerosBatem(e.numero, c.numero, c.ano) && (c.documento_contratado ? e.documento === c.documento_contratado : nomeChave(e.nome) === nomeChave(c.contratado)),
-    );
+    const achado = existentes.find((e) => this.mesmoContrato(c, e));
     return achado ? { id: achado.id, numero: achado.numero, motivo: achado.origem_pncp ? 'Este contrato já veio do PNCP.' : 'Já existe um contrato com este número e este contratado.' } : null;
   }
 
@@ -165,6 +178,16 @@ export class MigracaoCr2Service {
         const lista = montarContratosCr2(await this.cr2.contratos(modulo.id), hojeBr());
         t.total_no_portal = lista.length;
         const ja = await this.importados(orgaoId, lista.map((c) => chaveCr2(c.id)));
+        // Complemento ligado ao contrato errado (regra antiga de duplicidade): desfaz a ligação
+        const porId = new Map((await this.jaNoSistema(orgaoId, true)).map((e) => [e.id, e]));
+        for (const c of lista) {
+          const feito = ja.get(chaveCr2(c.id));
+          const ligado = feito?.resumo?.origem === 'CR2_COMPLEMENTO' ? porId.get(feito.contrato_id) : null;
+          if (feito && ligado && !this.mesmoContrato(c, ligado)) {
+            await this.repo.remove(feito);
+            ja.delete(chaveCr2(c.id));
+          }
+        }
         const existentes = await this.jaNoSistema(orgaoId);
         t.linhas = lista
           .map((c) => {
@@ -535,4 +558,10 @@ export class MigracaoCr2Service {
     await this.repo.update(registro.id, { resumo } as any);
     return { contrato_id: contrato.id, numero_contrato: String(contrato.numero_contrato), resumo };
   }
+}
+
+/** Siglas do número do contrato (secretaria/órgão): "014.02/2026-SECULT" → {SECULT}. Marcas de modalidade não contam. */
+export function siglasDoNumero(numero: string | null | undefined): Set<string> {
+  const fora = new Set(['INEX', 'PE', 'PP', 'SRP', 'CE', 'DL', 'DE', 'CONTRATO', 'ADMINISTRATIVO', 'Nº', 'NO']);
+  return new Set((String(numero ?? '').toUpperCase().match(/[A-ZÀ-Ú]{2,}/g) ?? []).filter((t) => !fora.has(t)));
 }
