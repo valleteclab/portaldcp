@@ -34,9 +34,10 @@ interface Linha {
   motivo: string | null
   ja_importado: { contrato_id: string; numero_contrato: string } | null
   possivel_duplicado: { id: string; numero: string; motivo: string } | null
+  releitura_pendente?: boolean
 }
 interface Busca { id: string; entidade: string; status: "EXECUTANDO" | "CONCLUIDA"; falha: string | null; total_no_portal: number; linhas: Linha[] }
-interface Resumo { itens: number; itens_do_pdf: boolean; termos: number; termos_no_portal: number; anexos: number; avisos: string[] }
+interface Resumo { origem?: string; itens: number; itens_do_pdf: boolean; termos: number; termos_no_portal: number; anexos: number; avisos: string[] }
 interface ItemImportacao { chave: string; status: "NA_FILA" | "IMPORTANDO" | "IMPORTADO" | "FALHOU"; mensagem: string | null; contrato_id: string | null; numero_contrato: string | null; resumo: Resumo | null }
 interface Importacao { id: string; status: "EXECUTANDO" | "CONCLUIDA"; total: number; feitas: number; itens: ItemImportacao[] }
 
@@ -88,13 +89,22 @@ export function AbaPortal() {
   const alternar = (n: string) => setMarcadas((m) => { const s = new Set(m); if (s.has(n)) s.delete(n); else s.add(n); return s })
   const marcarLote = () => setMarcadas(marcadas.size ? new Set() : new Set(importaveis.filter((l) => !l.possivel_duplicado).slice(0, POR_VEZ).map((l) => l.chave)))
 
-  const importar = async (confirmado = false) => {
-    if (suspeitas.length && !confirmado) { setConfirmar(true); return }
+  // modo: "duplicar" cria outro contrato; "termos" só junta os aditivos e apostilamentos ao contrato que já existe
+  const importar = async (modo?: "duplicar" | "termos") => {
+    if (suspeitas.length && !modo) { setConfirmar(true); return }
     setConfirmar(false); setEnviando(true)
     try {
-      setImportacao(await pedir<Importacao>("/importacoes", { busca_id: busca?.id, chaves: [...marcadas], confirmados: suspeitas.map((l) => l.chave) }))
+      const chavesSuspeitas = suspeitas.map((l) => l.chave)
+      setImportacao(await pedir<Importacao>("/importacoes", { busca_id: busca?.id, chaves: [...marcadas], confirmados: modo === "duplicar" ? chavesSuspeitas : [], complementar: modo === "termos" ? chavesSuspeitas : [] }))
       setMarcadas(new Set())
     } catch (e) { toast.error((e as Error).message) } finally { setEnviando(false) }
+  }
+
+  const pendentesDeLeitura = useMemo(() => (busca?.linhas ?? []).filter((l) => l.releitura_pendente && !estadoDe.get(l.chave)).length, [busca, estadoDe])
+  const reler = async () => {
+    setEnviando(true)
+    try { setImportacao(await pedir<Importacao>("/releituras", { busca_id: busca?.id })) }
+    catch (e) { toast.error((e as Error).message) } finally { setEnviando(false) }
   }
 
   return (
@@ -105,14 +115,15 @@ export function AbaPortal() {
             <AlertDialogTitle>{suspeitas.length} contrato(s) parece(m) já estar cadastrado(s)</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-2 text-sm text-slate-600">
-                <p>Importar mesmo assim cria um registro em duplicidade. Confira antes:</p>
+                <p>O mais seguro é só juntar ao contrato que já existe os termos aditivos e apostilamentos do portal, com os PDFs. Importar mesmo assim cria um registro em duplicidade.</p>
                 <ul className="list-disc space-y-1 pl-5">{suspeitas.slice(0, 8).map((l) => <li key={l.chave}><b>{l.possivel_duplicado?.numero}</b> — {l.possivel_duplicado?.motivo}</li>)}</ul>
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Voltar e desmarcar</AlertDialogCancel>
-            <AlertDialogAction onClick={() => importar(true)}>Importar mesmo assim</AlertDialogAction>
+            <Button variant="outline" onClick={() => importar("duplicar")}>Importar mesmo assim</Button>
+            <AlertDialogAction onClick={() => importar("termos")}>Só juntar os termos</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -150,7 +161,7 @@ export function AbaPortal() {
                     <>
                       <Link href={`/orgao/contratos/${i.contrato_id}`} className="font-medium text-blue-700 hover:underline">Contrato {i.numero_contrato}</Link>
                       <span className="text-slate-600">
-                        {i.resumo?.itens} item(ns) {i.resumo?.itens_do_pdf ? "lidos do PDF" : "(item único)"} · {i.resumo?.termos ?? 0} termo(s) · {i.resumo?.anexos ?? 0} PDF(s)
+                        {i.resumo?.origem === "CR2_COMPLEMENTO" ? "contrato já existente:" : <>{i.resumo?.itens} item(ns) {i.resumo?.itens_do_pdf ? "lidos do PDF" : "(item único)"} ·</>} {i.resumo?.termos ?? 0} termo(s) · {i.resumo?.anexos ?? 0} PDF(s)
                       </span>
                     </>
                   ) : (
@@ -176,6 +187,9 @@ export function AbaPortal() {
             </div>
             <div className="flex items-center gap-2">
               <Button variant="outline" size="sm" onClick={marcarLote} disabled={!importaveis.length || importando}>{marcadas.size ? "Desmarcar" : `Marcar os próximos ${Math.min(POR_VEZ, importaveis.filter((l) => !l.possivel_duplicado).length)}`}</Button>
+              {pendentesDeLeitura > 0 && (
+                <Button variant="outline" size="sm" onClick={reler} disabled={enviando || importando} title="Contratos já importados cujo PDF não foi lido (IA fora do ar ou arquivo não baixado)">Reler {pendentesDeLeitura} PDF(s) pendente(s)</Button>
+              )}
               <Button onClick={() => importar()} disabled={!marcadas.size || enviando || importando}>
                 {enviando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <DownloadCloud className="mr-2 h-4 w-4" />}
                 Importar {marcadas.size || ""} contrato(s)

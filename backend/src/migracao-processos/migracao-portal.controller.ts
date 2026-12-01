@@ -37,14 +37,22 @@ export class MigracaoPortalController {
   }
 
   @Post('portal/importacoes')
-  async iniciarImportacaoPortal(@AtorAtual() ator: Ator, @Body() corpo: { busca_id?: string; chaves?: string[]; confirmados?: string[] }) {
+  async iniciarImportacaoPortal(@AtorAtual() ator: Ator, @Body() corpo: { busca_id?: string; chaves?: string[]; confirmados?: string[]; complementar?: string[] }) {
     const orgaoId = this.orgao(ator);
     const u = ator.usuarioId ? await this.usuarios.findOne({ where: { id: ator.usuarioId } }) : null;
-    return this.cr2.iniciarImportacao(orgaoId, u?.nome || 'Conta do órgão', String(corpo?.busca_id ?? ''), corpo?.chaves, corpo?.confirmados);
+    return this.cr2.iniciarImportacao(orgaoId, u?.nome || 'Conta do órgão', String(corpo?.busca_id ?? ''), corpo?.chaves, corpo?.confirmados, corpo?.complementar);
   }
 
   @Get('portal/importacoes/:id')
   importacaoPortal(@Param('id', ParseUUIDPipe) id: string, @AtorAtual() ator: Ator) {
     return this.cr2.importacao(id, this.orgao(ator));
+  }
+
+  /** Relê os PDFs dos contratos já importados deste portal que entraram sem leitura. Acompanha-se em portal/importacoes/:id. */
+  @Post('portal/releituras')
+  async iniciarReleituraPortal(@AtorAtual() ator: Ator, @Body() corpo: { busca_id?: string }) {
+    const orgaoId = this.orgao(ator);
+    const u = ator.usuarioId ? await this.usuarios.findOne({ where: { id: ator.usuarioId } }) : null;
+    return this.cr2.iniciarReleitura(orgaoId, u?.nome || 'Conta do órgão', String(corpo?.busca_id ?? ''));
   }
 }
