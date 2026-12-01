@@ -8381,6 +8381,87 @@ export class MedicaoService {
   }
 
   /**
+   * Remove uma assinatura do boletim (ex.: trocar a fiscal que assinou por
+   * outra). A do fornecedor não sai por aqui. O registro completo da
+   * assinatura removida fica no histórico do contrato (o código de validação
+   * dela deixa de valer) e o PDF guardado é apagado para sair de novo.
+   */
+  async removerAssinaturaMedicao(
+    medicaoId: string,
+    assinaturaId: string,
+    motivo: string,
+    usuarioNome: string,
+    orgaoId: string,
+  ): Promise<any[]> {
+    const medicao = await this.medicaoRepository.findOne({
+      where: { id: medicaoId },
+      relations: ['contrato'],
+    });
+    if (!medicao) throw new NotFoundException('Medição não encontrada');
+    if (medicao.contrato && medicao.contrato.orgao_id !== orgaoId) {
+      throw new ForbiddenException('Você não tem permissão para alterar esta medição');
+    }
+    const motivoLimpo = String(motivo || '').trim();
+    if (motivoLimpo.length < 10) {
+      throw new BadRequestException('Informe o motivo da remoção (mínimo 10 caracteres)');
+    }
+    const assinatura = await this.assinaturaDigitalRepository.findOne({
+      where: { id: assinaturaId, entidade_tipo: EntidadeTipo.MEDICAO, entidade_id: medicaoId },
+    });
+    if (!assinatura) throw new NotFoundException('Assinatura não encontrada nesta medição');
+    if (assinatura.papel_assinante === PapelAssinante.FORNECEDOR) {
+      throw new BadRequestException(
+        'A assinatura do fornecedor não pode ser removida por aqui. Para o fornecedor assinar de novo, devolva a medição.',
+      );
+    }
+
+    await this.assinaturaDigitalRepository.delete(assinatura.id);
+
+    if (medicao.contrato_id) {
+      await this.historicoContratoRepository.save(
+        this.historicoContratoRepository.create({
+          contrato_id: medicao.contrato_id,
+          tipo_acao: 'EDITADO',
+          descricao:
+            `Medição ${medicao.numero_medicao}: assinatura de ${assinatura.usuario_nome} (${assinatura.papel_assinante}) ` +
+            `de ${this.formatarDataHoraBr(assinatura.data_assinatura)} removida por ${usuarioNome} — motivo: ${motivoLimpo}`,
+          // Registro inteiro, para conferência: o código de validação deixa de valer
+          detalhes: JSON.stringify({
+            medicao_id: medicaoId,
+            assinatura_removida: {
+              id: assinatura.id,
+              papel: assinatura.papel_assinante,
+              nome: assinatura.usuario_nome,
+              cpf_cnpj: assinatura.usuario_cpf_cnpj,
+              cargo: assinatura.usuario_cargo,
+              usuario_id: assinatura.usuario_id,
+              data_assinatura: assinatura.data_assinatura,
+              codigo_validacao: assinatura.codigo_validacao,
+              documento_hash: assinatura.documento_hash,
+            },
+            motivo: motivoLimpo,
+          }),
+          usuario_nome: usuarioNome,
+        } as any),
+      );
+    }
+    this.logger.log(
+      `Assinatura ${assinatura.papel_assinante} de ${assinatura.usuario_nome} (código ${assinatura.codigo_validacao}) ` +
+        `removida da medição ${medicaoId} por ${usuarioNome}. Motivo: ${motivoLimpo}`,
+    );
+
+    // Boletim sai de novo sem a assinatura removida
+    const caminho = this.getBoletimPdfPath(medicaoId);
+    try {
+      if (fs.existsSync(caminho)) fs.unlinkSync(caminho);
+    } catch (e) {
+      this.logger.warn(`Não foi possível apagar o PDF da medição ${medicaoId}: ${(e as any).message}`);
+    }
+    await this.medicaoRepository.update(medicaoId, { boletim_pdf_url: null } as any);
+    return this.listarAssinaturasMedicao(medicaoId);
+  }
+
+  /**
    * Atualiza o JSON execucao_fiscal de uma medição (corrige vigência e dias calculados).
    */
   async corrigirExecucaoFiscal(
