@@ -1303,7 +1303,11 @@ export async function gerarBoletimMedicaoPdf(
       titulo: 'FISCAL DE CONTRATO',
       cor: [0, 100, 50] as [number, number, number],
       nome: aFisc?.nome || '',
-      identificacao: [aFisc?.cpf ? `CPF: ${aFisc.cpf}` : '', aFisc?.crea ? `CREA: ${aFisc.crea}` : '']
+      identificacao: [
+        aFisc?.cpf ? `CPF: ${aFisc.cpf}` : '',
+        aFisc?.matricula ? `Matrícula: ${aFisc.matricula}` : '',
+        aFisc?.crea ? `CREA: ${aFisc.crea}` : '',
+      ]
         .filter(Boolean)
         .join('   '),
       complemento: complementoFiscal(aFisc),
@@ -1317,7 +1321,11 @@ export async function gerarBoletimMedicaoPdf(
       titulo: 'FISCAL DE CONTRATO',
       cor: [0, 100, 50] as [number, number, number],
       nome: f.nome || '',
-      identificacao: [f.cpf ? `CPF: ${f.cpf}` : '', f.crea ? `CREA: ${f.crea}` : ''].filter(Boolean).join('   '),
+      identificacao: [
+        f.cpf ? `CPF: ${f.cpf}` : '',
+        f.matricula ? `Matrícula: ${f.matricula}` : '',
+        f.crea ? `CREA: ${f.crea}` : '',
+      ].filter(Boolean).join('   '),
       complemento: complementoFiscal(f),
       cargo: f.cargo || '',
       dataHora: f.data_hora || '',
