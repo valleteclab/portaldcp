@@ -747,7 +747,9 @@ Gere a versão revisada e melhorada:`;
     maxTokens = 4000,
   ): Promise<string> {
     const client = new Anthropic({ apiKey });
-    const model = this.configService.get<string>('ANTHROPIC_MODELO') || 'claude-opus-5-5';
+    const model = this.configService.get<string>('ANTHROPIC_MODELO') || 'claude-haiku-5-5';
+    // O Haiku não tem o reencaminhamento automático de recusa; nos demais modelos ele fica ligado
+    const comFallback = !model.startsWith('claude-haiku');
     const content: Anthropic.Beta.BetaContentBlockParam[] = [];
     if (arquivoBase64 && mimeType === 'application/pdf') {
       content.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: arquivoBase64 } });
@@ -760,8 +762,7 @@ Gere a versão revisada e melhorada:`;
         .stream({
           model,
           max_tokens: maxTokens + 8000,
-          betas: ['server-side-fallback-2026-07-01'],
-          fallbacks: 'default',
+          ...(comFallback ? { betas: ['server-side-fallback-2026-07-01' as const], fallbacks: 'default' as const } : {}),
           output_config: { effort: 'medium' },
           messages: [{ role: 'user', content }],
         })
