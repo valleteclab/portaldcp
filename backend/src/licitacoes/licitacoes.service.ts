@@ -187,6 +187,8 @@ export class LicitacoesService {
       fase_interna_externa?: Record<string, any> | null;
       /** DFD consolidado já reservado (`DfdConsolidadoService.reservarParaProcesso`): grava a ligação antes do status das demandas. */
       dfd_consolidado?: { id: string; ator: Ator | null } | null;
+      /** Processo MIGRADO (tramitou todo fora): não entra no fluxo de instrução. Só a Migração de processos usa. */
+      fora_do_fluxo?: boolean;
     } = {},
   ): Promise<Licitacao> {
     // Modo de disputa × critério de julgamento (Lei 14.133 art. 56 §§1º e 2º)
@@ -277,7 +279,7 @@ export class LicitacoesService {
     if (salva.item_pca_id || salva.demanda_id || opcoes.dfd_consolidado) await this.resultado.aoCriarProcesso(salva.id);
     // Um motor só: assistente, demanda e fase interna feita fora (com ou sem DFD consolidado)
     // também nascem no fluxo; o "Abrir processo" do DFD entra pelo criarAPartirDeDfd
-    if (processoId && ator.tipo !== 'SISTEMA') {
+    if (processoId && ator.tipo !== 'SISTEMA' && !opcoes.fora_do_fluxo) {
       await this.contratacaoNoFluxo.iniciar(salva.orgao_id, processoId, String(ator.id ?? ''));
     }
     return salva;

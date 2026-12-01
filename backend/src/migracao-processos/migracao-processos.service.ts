@@ -35,6 +35,8 @@ import {
 } from './mapa-pncp';
 
 export const MAX_IMPORTAR_POR_VEZ = 60;
+/** O processo migrado tramitou todo fora: não nasce no fluxo de instrução (que abriria a etapa "Demanda" para alguém). */
+const FORA_DO_FLUXO = { foraDoFluxo: true };
 const MAX_ARQUIVOS_POR_PROCESSO = 20;
 const VALIDADE_TRABALHO_MS = 6 * 3600_000;
 
@@ -392,6 +394,30 @@ export class MigracaoProcessosService {
     return r ? { licitacao_id: r.licitacao_id, numero_processo: r.numero_processo } : null;
   }
 
+  /**
+   * O que veio do PNCP JÁ FOI divulgado: o processo entra em "Edital publicado"
+   * (a fase em que a seleção externa fica enquanto corre na plataforma de
+   * origem), com a data de divulgação do PNCP — e não na fase interna. Sem
+   * resultado ainda, é ali que ele espera o "Registrar resultado externo".
+   */
+  async marcarPublicado(licitacaoId: string, c: ContratacaoPncp): Promise<boolean> {
+    const data = (v?: string | null) => (v && !isNaN(new Date(v).getTime()) ? new Date(v) : null);
+    const r = await this.ds.query(
+      `UPDATE licitacoes
+          SET fase_anterior = fase, fase = 'PUBLICADO', fase_interna_concluida = true,
+              data_publicacao_edital = COALESCE($2, data_publicacao_edital, now()),
+              data_divulgacao_oficial = COALESCE($2, data_divulgacao_oficial, now()),
+              meio_divulgacao_oficial = 'PNCP', referencia_divulgacao_oficial = $3,
+              data_inicio_acolhimento = COALESCE($4, data_inicio_acolhimento),
+              data_fim_acolhimento = COALESCE($5, data_fim_acolhimento)
+        WHERE id = $1 AND selecao_externa = true
+          AND fase IN ('PLANEJAMENTO','TERMO_REFERENCIA','PESQUISA_PRECOS','ANALISE_JURIDICA','APROVACAO_INTERNA')
+        RETURNING id`,
+      [licitacaoId, data(c.dataPublicacaoPncp), String(c.numeroControlePNCP ?? '').slice(0, 500) || null, data(c.dataAberturaProposta), data(c.dataEncerramentoProposta)],
+    );
+    return (r?.[0]?.length ?? r?.length ?? 0) > 0;
+  }
+
   /** Importa UMA contratação. Erro aqui = nada foi criado (ou o processo foi criado e o resto vira aviso). */
   async importarUma(ator: Ator, orgaoId: string, nomeDeQuem: string, numeroControle: string, opcoes: { permitirDuplicado?: boolean } = {}) {
     const ref = lerNumeroControle(numeroControle);
@@ -474,11 +500,11 @@ export class MigracaoProcessosService {
     });
     let criado;
     try {
-      criado = await this.externa.criarProcesso(ator, { dados: dados(true) }, arquivos);
+      criado = await this.externa.criarProcesso(ator, { dados: dados(true) }, arquivos, FORA_DO_FLUXO);
     } catch (e) {
       // Critério/modo de disputa do PNCP que a nossa regra não aceita para a modalidade: cai no padrão dela
       if (!(e instanceof HttpException) || e.getStatus() !== 400 || (!criterio && !modoDisputaDoPncp(c.modoDisputaNome))) throw e;
-      criado = await this.externa.criarProcesso(ator, { dados: dados(false) }, arquivos);
+      criado = await this.externa.criarProcesso(ator, { dados: dados(false) }, arquivos, FORA_DO_FLUXO);
       avisos.push('Critério de julgamento ou modo de disputa do PNCP não se aplica aqui a esta modalidade; ficou o padrão.');
     }
     const licitacaoId = criado.licitacao_id;
@@ -496,6 +522,7 @@ export class MigracaoProcessosService {
       `UPDATE licitacoes SET selecao_externa = true, plataforma_externa = $2, numero_processo_externo = $3, url_externa = $4, link_pncp = $5 WHERE id = $1`,
       [licitacaoId, plataforma.slice(0, 120), `${String(c.numeroCompra ?? '').trim()}/${c.anoCompra}`.slice(0, 60), (c.linkSistemaOrigem || link).slice(0, 300), link],
     );
+    await this.marcarPublicado(licitacaoId, c);
 
     // Resultado: vencedor e valor de cada item que já tem
     let comVencedor = 0;

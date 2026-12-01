@@ -11,6 +11,7 @@ import { createServer, Server } from 'http';
 import type { AddressInfo } from 'net';
 import { AppE2E, OrgaoFixture, criarApp, criarOrgao, pdfDeTeste } from './support';
 import { ModuloSistema } from '../src/orgaos/enums/modulos.enum';
+import { ImportarContratoIaService } from '../src/contratos/importar-contrato-ia.service';
 
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 const CNPJ = '13927801000149';
@@ -48,6 +49,19 @@ describe('Migração de processos (PNCP em lote)', () => {
         if (mod === 12) return json({ data: [compra(9, { modalidadeId: 12, modalidadeNome: 'Credenciamento' })], totalPaginas: 1 });
         res.statusCode = 204; return res.end();
       }
+      // ── portal da transparência CR2 (interface de dados do Bubble) ──
+      if (p === '/api/1.1/obj/modulo') return json({ response: { results: /contratos-cidade-teste/.test(url.searchParams.get('constraints') ?? '') ? [{ _id: 'mod1', entidadeModulo: 'ent1' }] : [], remaining: 0 } });
+      if (p === '/api/1.1/obj/contrato') {
+        const r = (m: Record<string, unknown>) => ({ ano: '2025', tipoContrato: 'Contrato', modulo: 'mod1', nomeRazaoSocial: 'Papelaria Alfa Ltda', fiscalContrato: 'Maria Fiscal', dataVigenciaIN: '2025-04-01T12:00:00Z', dataVigenciaFIM: '2025-12-31T12:00:00Z', documento: `${origem}/cr2/contrato.pdf`, ...m });
+        return json({ response: { remaining: 0, results: [
+          r({ _id: 'k1', numero: '020/2025', objeto: 'Aquisição de material de expediente', cpfCnpj: '', valor: 1000 }),
+          r({ _id: 'k1a', tipoContrato: '1º aditivo de contrato', contratoOrigem: 'k1', numero: '020/2025', dataVigenciaFIM: '2099-06-30T12:00:00Z', valor_inalterado: true, documento: `${origem}/cr2/aditivo.pdf` }),
+          r({ _id: 'k2', numero: '021/2025', objeto: 'Serviço de limpeza', cpfCnpj: '45.997.418/0001-53', nomeRazaoSocial: 'Comercial Beta ME', valor: 500 }), // venceu, sem aditivo
+          r({ _id: 'k3', numero: '12/2025', objeto: 'Papel sulfite', cpfCnpj: FORNECEDOR_A, valor: 1050, dataVigenciaFIM: '2099-03-31T12:00:00Z' }), // já veio do PNCP
+          r({ _id: 'k4', numero: '030/2025', objeto: 'Serviço de vigilância', cpfCnpj: '', nomeRazaoSocial: 'Sem Documento Ltda', valor: 700, dataVigenciaFIM: '2099-03-31T12:00:00Z', documento: `${origem}/cr2/sem-cnpj.pdf` }),
+        ] } });
+      }
+      if (p.startsWith('/cr2/')) { res.setHeader('Content-Type', 'application/pdf'); return res.end(pdf); }
       // ── contratos ──
       const contrato = (seq: number, mais: Record<string, unknown>) => ({
         numeroControlePNCP: `${CNPJ}-2-${String(seq).padStart(6, '0')}/2025`, numeroControlePncpCompra: CTRL(7), anoContrato: 2025, sequencialContrato: seq,
@@ -55,6 +69,12 @@ describe('Migração de processos (PNCP em lote)', () => {
         dataAssinatura: '2025-04-01', dataVigenciaInicio: '2025-04-01', dataVigenciaFim: '2099-03-31', dataPublicacaoPncp: '2025-04-02T09:00:00', numeroParcelas: 1,
         unidadeOrgao: { nomeUnidade: 'Setor de Compras' }, orgaoEntidade: { cnpj: CNPJ, razaoSocial: 'Câmara E2E' }, ...mais,
       });
+      // contrato de 2024 em que o órgão pôs a PARCELA no "valor inicial"; a compra dele (10) não tem resultado no PNCP
+      if (/\/contratos\/2024\/1\/(arquivos|termos)$/.test(p)) { res.statusCode = 204; return res.end(); }
+      if (/\/contratos\/2024\/1$/.test(p)) return json({ ...contrato(1, { numeroContratoEmpenho: '40/2024', niFornecedor: FORNECEDOR_A, nomeRazaoSocialFornecedor: 'Papelaria Alfa Ltda', objetoContrato: 'Locação de impressoras', valorInicial: 100, valorParcela: 100, numeroParcelas: 12, valorGlobal: 1200 }), numeroControlePNCP: `${CNPJ}-2-000001/2024`, anoContrato: 2024, numeroControlePncpCompra: CTRL(10), processo: 'PA 10/2025' });
+      if (/\/compras\/2025\/10$/.test(p)) return json(compra(10, { valorTotalHomologado: null, dataAberturaProposta: '2025-03-11T08:00:00', dataEncerramentoProposta: '2025-03-20T09:00:00' }));
+      if (/\/compras\/2025\/10\/itens$/.test(p)) return json([{ numeroItem: 1, descricao: 'Locação de impressoras', materialOuServico: 'S', quantidade: 12, unidadeMedida: 'Mês', valorUnitarioEstimado: 110, valorTotal: 1320, criterioJulgamentoNome: 'Menor preço', temResultado: false }]);
+      if (/\/compras\/2025\/10\/arquivos$/.test(p)) return json([]);
       const mc = p.match(/\/contratos\/2025\/(\d+)(\/(arquivos|termos))?$/);
       if (mc) {
         const seq = Number(mc[1]);
@@ -85,6 +105,7 @@ describe('Migração de processos (PNCP em lote)', () => {
     await new Promise<void>((ok) => pncp.listen(0, '127.0.0.1', ok));
     origem = `http://127.0.0.1:${(pncp.address() as AddressInfo).port}`;
     process.env.PNCP_CONSULTA_URL = origem;
+    process.env.CR2_URL = origem;
 
     ctx = await criarApp();
     const modulos = [ModuloSistema.LICITACOES, ModuloSistema.CONTRATOS, ModuloSistema.FORNECEDORES, ModuloSistema.MIGRACAO_PROCESSOS];
@@ -95,6 +116,7 @@ describe('Migração de processos (PNCP em lote)', () => {
 
   afterAll(async () => {
     delete process.env.PNCP_CONSULTA_URL;
+    delete process.env.CR2_URL;
     await ctx?.fechar?.();
     await new Promise((ok) => pncp.close(ok));
   });
@@ -152,6 +174,16 @@ describe('Migração de processos (PNCP em lote)', () => {
     expect(l).toMatchObject({ orgao_id: A.id, numero_processo: '7/2025', modalidade: 'PREGAO_ELETRONICO', selecao_externa: true, plataforma_externa: 'plataforma-exemplo.com.br' });
     expect(l.link_pncp).toBe(`https://pncp.gov.br/app/editais/${CNPJ}/2025/7`);
     expect(l.fase).toBe('ADJUDICACAO');
+    // na tramitação o processo migrado segue ABERTO, fora do fluxo de instrução, e aparece pela fase da licitação
+    const [proc] = await ctx.dataSource.query(`SELECT id::text AS id, situacao::text AS situacao FROM processos WHERE referencia_id::text = $1`, [licitacaoId]);
+    expect(proc.situacao).toBe('ABERTO');
+    const [{ n: instancias }] = await ctx.dataSource.query(`SELECT COUNT(*)::int AS n FROM workflow_instancias WHERE vinculo_id::text = $1`, [proc.id]);
+    expect(instancias).toBe(0);
+    // nem tarefa de fluxo, nem envio a setor: nada fica pendente com ninguém
+    const [{ n: envios }] = await ctx.dataSource.query(`SELECT COUNT(*)::int AS n FROM tramitacoes_processo WHERE licitacao_id::text = $1`, [licitacaoId]);
+    expect(envios).toBe(0);
+    const detalhe = await http().get(`/api/processos/${proc.id}`).set(bearer(A.token)).expect(200);
+    expect(detalhe.body.etapa).toMatchObject({ rotulo: 'Adjudicada · aguardando homologação', tom: 'resultado', licitacao_id: licitacaoId });
 
     const itens = await ctx.dataSource.query(
       `SELECT i.numero_item, i.quantidade, i.valor_unitario_estimado, i.valor_unitario_homologado, f.cpf_cnpj
@@ -298,4 +330,115 @@ describe('Migração de processos (PNCP em lote)', () => {
     expect(i4.itens[0]).toMatchObject({ status: 'IMPORTADO' });
     expect(await antes()).toEqual({ l: 1, c: 3 });
   }, 180_000);
+
+  it('F. portal da transparência (CR2): módulo próprio; só vigentes; itens e CNPJ lidos do PDF; aditivo vira termo', async () => {
+    const corpo = { entidade: 'https://www.portalcr2.com.br/entidade/cidade-teste' };
+    // o órgão A tem a Migração, mas NÃO o módulo do portal: a rota recusa
+    await http().post('/api/migracao-processos/portal/buscas').set(bearer(A.token)).send(corpo).expect(403);
+    const P = await criarOrgao(ctx, { nome: 'Prefeitura com portal CR2', modulos: [ModuloSistema.LICITACOES, ModuloSistema.CONTRATOS, ModuloSistema.FORNECEDORES, ModuloSistema.MIGRACAO_PROCESSOS, ModuloSistema.MIGRACAO_PORTAL_CR2] });
+    await http().post('/api/migracao-processos/portal/buscas').set(bearer(P.token)).send({ entidade: 'isto não é endereço' }).expect(400);
+
+    // a leitura por IA é simulada: o que importa aqui é o que o sistema faz com ela
+    const ia = ctx.app.get(ImportarContratoIaService);
+    const leitura = jest.spyOn(ia, 'extrairDadosContrato').mockImplementation(async (arquivo: any) =>
+      /020/.test(arquivo.originalname)
+        ? ({ fornecedor_cnpj: '11.222.333/0001-81', categoria: 'COMPRAS', data_assinatura: '2025-03-28', objeto: 'x', itens: [
+            { descricao: 'Papel sulfite A4', unidade_medida: 'RESMA', quantidade: 60, valor_unitario: 10, valor_total: 600 },
+            { descricao: 'Caneta azul', unidade_medida: 'UN', quantidade: 400, valor_unitario: 1, valor_total: 400 },
+          ] } as any)
+        : ({ fornecedor_cnpj: null, itens: [] } as any),
+    );
+    try {
+      const b = await http().post('/api/migracao-processos/portal/buscas').set(bearer(P.token)).send(corpo).expect(201);
+      await http().get(`/api/migracao-processos/portal/buscas/${b.body.id}`).set(bearer(A.token)).expect(403);
+      const busca: any = await ate(`/api/migracao-processos/portal/buscas/${b.body.id}`, P.token);
+      expect(busca.falha).toBeNull();
+      expect(busca.total_no_portal).toBe(4);
+      const linha = (n: string) => busca.linhas.find((l: any) => l.numero === n);
+      // prorrogado pelo aditivo: vigente; o outro venceu
+      expect(linha('020/2025')).toMatchObject({ vigente: true, importavel: true, vigencia_fim: '2099-06-30', termos: 1, documento_contratado: '' });
+      expect(linha('021/2025')).toMatchObject({ vigente: false, importavel: false, motivo: 'Vigência encerrada.' });
+
+      const r = await http().post('/api/migracao-processos/portal/importacoes').set(bearer(P.token)).send({ busca_id: b.body.id, chaves: [linha('020/2025').chave, linha('030/2025').chave, linha('021/2025').chave] }).expect(201);
+      const imp: any = await ate(`/api/migracao-processos/portal/importacoes/${r.body.id}`, P.token);
+      const [ok, semCnpj, vencido] = imp.itens;
+      expect(ok.mensagem).toBeNull();
+      expect(ok.resumo).toMatchObject({ itens: 2, itens_do_pdf: true, termos: 1, anexos: 2, cnpj_do_pdf: true, categoria: 'COMPRAS' });
+      expect(semCnpj).toMatchObject({ status: 'FALHOU' });
+      expect(semCnpj.mensagem).toMatch(/Sem CNPJ\/CPF do contratado/);
+      expect(vencido.mensagem).toMatch(/Vigência encerrada/);
+
+      const contratos = await ctx.dataSource.query(
+        `SELECT id::text AS id, numero_contrato, status::text AS status, fornecedor_cnpj, valor_global, data_assinatura::text AS assinatura, data_vigencia_fim::text AS fim, fiscal_nome, arquivo_contrato FROM contratos WHERE orgao_id::text = $1`, [P.id]);
+      expect(contratos).toHaveLength(1);
+      expect(contratos[0]).toMatchObject({ numero_contrato: '020/2025', status: 'VIGENTE', fornecedor_cnpj: FORNECEDOR_A, assinatura: '2025-03-28', fim: '2099-06-30', fiscal_nome: 'Maria Fiscal' });
+      expect(Number(contratos[0].valor_global)).toBe(1000);
+      expect(contratos[0].arquivo_contrato).toMatch(/contrato-portal\.pdf$/);
+      const itens = await ctx.dataSource.query(`SELECT descricao, quantidade_contratada, saldo_disponivel FROM itens_contrato WHERE contrato_id::text = $1 ORDER BY numero_item`, [contratos[0].id]);
+      expect(itens.map((i: any) => [i.descricao, Number(i.quantidade_contratada), Number(i.saldo_disponivel)])).toEqual([['Papel sulfite A4', 60, 60], ['Caneta azul', 400, 400]]);
+      const termos = await ctx.dataSource.query(`SELECT numero_termo, tipo::text AS tipo, nova_data_vigencia_fim::text AS novo_fim, prazo_acrescimo_dias FROM termos_aditivos WHERE contrato_id::text = $1`, [contratos[0].id]);
+      expect(termos).toEqual([expect.objectContaining({ numero_termo: '1º aditivo de contrato', tipo: 'ADITIVO_PRAZO', novo_fim: '2099-06-30' })]);
+      expect(Number(termos[0].prazo_acrescimo_dias)).toBeGreaterThan(1000);
+
+      // não importa duas vezes
+      const b2 = await http().post('/api/migracao-processos/portal/buscas').set(bearer(P.token)).send(corpo).expect(201);
+      const busca2: any = await ate(`/api/migracao-processos/portal/buscas/${b2.body.id}`, P.token);
+      expect(busca2.linhas.find((l: any) => l.numero === '020/2025')).toMatchObject({ importavel: false, ja_importado: { contrato_id: contratos[0].id } });
+    } finally {
+      leitura.mockRestore();
+    }
+
+    // no órgão A, o contrato 12/2025 já veio do PNCP: o portal avisa em vez de duplicar
+    await http().put(`/api/orgaos/${A.id}/modulos`).set(bearer(ctx.tokenAdmin())).send({ modulos: [ModuloSistema.LICITACOES, ModuloSistema.CONTRATOS, ModuloSistema.FORNECEDORES, ModuloSistema.MIGRACAO_PROCESSOS, ModuloSistema.MIGRACAO_PORTAL_CR2] }).expect(200);
+    const ba = await http().post('/api/migracao-processos/portal/buscas').set(bearer(A.token)).send(corpo).expect(201);
+    const buscaA: any = await ate(`/api/migracao-processos/portal/buscas/${ba.body.id}`, A.token);
+    expect(buscaA.linhas.find((l: any) => l.numero === '12/2025').possivel_duplicado).toMatchObject({ numero: '12/2025', motivo: 'Este contrato já veio do PNCP.' });
+  }, 180_000);
+
+  it('G. o que já está divulgado entra como "Edital publicado"; parcela no valor inicial vira o valor total; a reconferência corrige o que entrou antes', async () => {
+    const K = `${CNPJ}-2-000001/2024`;
+    const r = await http().post('/api/migracao-processos/contratos/importacoes').set(bearer(A.token)).send({ numeros_controle: [K] }).expect(201);
+    const imp: any = await ate(`/api/migracao-processos/contratos/importacoes/${r.body.id}`, A.token);
+    expect(imp.itens[0].mensagem).toBeNull();
+    expect(imp.itens[0].resumo).toMatchObject({ valor: 1200, fase_processo: 'PUBLICADO' });
+    const ler = async () => {
+      const [c] = await ctx.dataSource.query(`SELECT id::text AS id, valor_inicial, valor_global, licitacao_id::text AS licitacao_id FROM contratos WHERE numero_controle_pncp = $1 AND orgao_id::text = $2`, [K, A.id]);
+      const itens = await ctx.dataSource.query(`SELECT quantidade_contratada AS q, valor_unitario AS u, valor_total AS t FROM itens_contrato WHERE contrato_id = $1`, [c.id]);
+      const [l] = await ctx.dataSource.query(`SELECT fase::text AS fase, selecao_externa, fase_interna_concluida, data_publicacao_edital, meio_divulgacao_oficial, referencia_divulgacao_oficial FROM licitacoes WHERE id = $1`, [c.licitacao_id]);
+      return { c, itens, l };
+    };
+    const antes = await ler();
+    expect(Number(antes.c.valor_inicial)).toBe(1200);
+    expect(Number(antes.c.valor_global)).toBe(1200);
+    expect(antes.itens.map((i: any) => [Number(i.q), Number(i.u), Number(i.t)])).toEqual([[12, 100, 1200]]);
+    expect(antes.l).toMatchObject({ fase: 'PUBLICADO', selecao_externa: true, fase_interna_concluida: true, meio_divulgacao_oficial: 'PNCP', referencia_divulgacao_oficial: CTRL(10) });
+    expect(new Date(antes.l.data_publicacao_edital).toISOString().slice(0, 10)).toBe('2025-03-10');
+    // na tramitação aparece pela fase em que está, e não como fase interna
+    const [proc] = await ctx.dataSource.query(`SELECT id::text AS id FROM processos WHERE referencia_id::text = $1`, [antes.c.licitacao_id]);
+    const det = await http().get(`/api/processos/${proc.id}`).set(bearer(A.token)).expect(200);
+    expect(det.body.etapa).toMatchObject({ rotulo: 'Edital publicado', tom: 'externa' });
+
+    // como ficou quem importou antes desta regra: fase interna e contrato pelo valor da parcela
+    await ctx.dataSource.query(`UPDATE licitacoes SET fase = 'PLANEJAMENTO' WHERE id = $1`, [antes.c.licitacao_id]);
+    await ctx.dataSource.query(`UPDATE contratos SET valor_inicial = 100, valor_global = 100 WHERE id = $1`, [antes.c.id]);
+    await ctx.dataSource.query(`UPDATE itens_contrato SET quantidade_contratada = 1, valor_total = 100, saldo_disponivel = 1 WHERE contrato_id = $1`, [antes.c.id]);
+    await http().post('/api/migracao-processos/reconferencia').set(bearer(semModulo.token)).expect(403);
+    await http().post('/api/migracao-processos/reconferencia').set(bearer(A.token)).expect(201);
+    let estado: any;
+    for (let i = 0; i < 120; i++) {
+      estado = (await http().get('/api/migracao-processos/reconferencia').set(bearer(A.token)).expect(200)).body;
+      if (!estado.em_andamento) break;
+      await new Promise((ok) => setTimeout(ok, 250));
+    }
+    expect(estado.nao_corrigidos).toEqual([]);
+    expect(estado.processos_publicados).toBe(1);
+    expect(estado.contratos_corrigidos).toEqual(['40/2024: 100.00 → 1200.00']);
+    const depois = await ler();
+    expect(depois.l.fase).toBe('PUBLICADO');
+    expect(Number(depois.c.valor_global)).toBe(1200);
+    expect(depois.itens.map((i: any) => [Number(i.q), Number(i.u), Number(i.t)])).toEqual([[12, 100, 1200]]);
+    // o que já estava certo (contratos 12 e 13, processo homologado) não foi tocado
+    const [{ fase }] = await ctx.dataSource.query(`SELECT fase::text AS fase FROM licitacoes WHERE id = $1`, [licitacaoId]);
+    expect(fase).toBe('HOMOLOGACAO');
+  }, 120_000);
 });

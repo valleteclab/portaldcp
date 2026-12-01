@@ -127,13 +127,28 @@ export interface ItemDoContratoMigrado {
 const centavos = (v: number) => Math.round(v * 100) / 100;
 
 /**
+ * Valor do contrato como foi assinado (antes de aditivos). É o "valor inicial"
+ * do PNCP — menos quando o órgão preencheu ali a PARCELA mensal (inicial =
+ * parcela, e parcelas × parcela = global): aí o contrato vale o global, senão
+ * um aluguel de R$ 8.000 por 12 meses entraria como contrato de R$ 8.000.
+ */
+export function valorDoContratoPncp(c: ContratoPncp): number {
+  const inicial = Number(c.valorInicial) || 0;
+  const global = Number(c.valorGlobal) || 0;
+  const parcelas = Number(c.numeroParcelas) || 0;
+  const parcela = Number(c.valorParcela) || 0;
+  if (inicial > 0 && parcelas > 1 && Math.abs(inicial - parcela) <= 0.01 && Math.abs(centavos(parcelas * parcela) - global) <= 1) return global;
+  return inicial > 0 ? inicial : global;
+}
+
+/**
  * Itens do contrato. O PNCP só traz o valor global; os itens vêm do que o
  * contratado venceu na licitação — mas só quando a soma FECHA com o valor do
  * contrato. Quando não fecha (o mesmo vencedor assinou mais de um contrato, ou
  * contratou parte), entra um item único com o objeto, para o órgão detalhar.
  */
 export function itensDoContratoMigrado(c: ContratoPncp, vencidos: ItemVencido[]): { itens: ItemDoContratoMigrado[]; daLicitacao: boolean } {
-  const valor = Number(c.valorInicial) > 0 ? Number(c.valorInicial) : Number(c.valorGlobal) || 0;
+  const valor = valorDoContratoPncp(c);
   const soma = centavos(vencidos.reduce((s, i) => s + i.quantidade * i.valor_unitario, 0));
   if (vencidos.length && Math.abs(soma - valor) <= Math.max(1, valor * 0.005)) {
     return {

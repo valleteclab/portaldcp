@@ -118,7 +118,10 @@ export class ProcessosController {
 
   @Get(':id')
   async obter(@AtorAtual() ator: Ator, @Param('id') id: string) {
-    return this.conteudo.visao(await this.processos.obter(ator, id));
+    const p = await this.processos.obter(ator, id);
+    // `etapa`: onde a LICITAÇÃO está (a mesma regra da lista) — o detalhe mostrava só "Em andamento"
+    const [comEtapa] = await this.conteudo.comPosse([p]);
+    return { ...(await this.conteudo.visao(p)), etapa: comEtapa?.etapa ?? null };
   }
 
   /** Autos: regime e livro de juntadas (folhas na ordem de juntada). */

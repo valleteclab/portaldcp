@@ -1,7 +1,7 @@
 import {
   itensDoCronogramaMigrado,
   categoriaDoContratoPncp, contratoParaImportar, itensDoContratoMigrado, lerNumeroControleContrato, modalidadeExecucaoDaCategoria,
-  numeroDoContratoPncp, situacaoDoContrato, tipoDoContratoPncp, unidadeDoItemContrato,
+  numeroDoContratoPncp, situacaoDoContrato, tipoDoContratoPncp, unidadeDoItemContrato, valorDoContratoPncp,
 } from './mapa-contrato-pncp';
 
 const base: any = { numeroControlePNCP: '05191333000169-2-000023/2026', anoContrato: 2026, sequencialContrato: 23, niFornecedor: '07595701000160', dataVigenciaInicio: '2026-01-01', dataVigenciaFim: '2026-12-31', valorInicial: 1000, valorGlobal: 1000 };
@@ -61,6 +61,17 @@ describe('migração de contratos: tradução do PNCP', () => {
     // sem itens vencidos e com parcelas mensais que fecham: item mensal
     const mensal = itensDoContratoMigrado({ ...base, valorInicial: 1200, valorGlobal: 1200, numeroParcelas: 12, valorParcela: 100, objetoContrato: 'Locação de imóvel' }, []);
     expect(mensal.itens[0]).toMatchObject({ unidade: 'MES', quantidade: 12, valor_unitario: 100, valor_total: 1200 });
+  });
+
+  it('valor do contrato: o inicial — menos quando o órgão pôs ali a parcela', () => {
+    expect(valorDoContratoPncp({ ...base, valorInicial: 8000, valorParcela: 8000, numeroParcelas: 12, valorGlobal: 96000 })).toBe(96000);
+    // aditivo de valor aumenta o global: o contrato assinado segue valendo o inicial
+    expect(valorDoContratoPncp({ ...base, valorInicial: 1000, valorParcela: 1000, numeroParcelas: 1, valorGlobal: 1250 })).toBe(1000);
+    // global digitado errado (100 vezes menor) não substitui o inicial
+    expect(valorDoContratoPncp({ ...base, valorInicial: 4354653.01, valorParcela: 4354653.01, numeroParcelas: 1, valorGlobal: 43546.53 })).toBe(4354653.01);
+    expect(valorDoContratoPncp({ ...base, valorInicial: 0, valorGlobal: 500 })).toBe(500);
+    const mensal = itensDoContratoMigrado({ ...base, valorInicial: 8000, valorParcela: 8000, numeroParcelas: 12, valorGlobal: 96000, objetoContrato: 'Locação' }, []);
+    expect(mensal.itens[0]).toMatchObject({ unidade: 'MES', quantidade: 12, valor_unitario: 8000, valor_total: 96000 });
   });
 
   it('unidade do item', () => {

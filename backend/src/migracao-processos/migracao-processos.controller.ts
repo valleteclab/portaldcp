@@ -88,4 +88,15 @@ export class MigracaoProcessosController {
   importacaoContratos(@Param('id', ParseUUIDPipe) id: string, @AtorAtual() ator: Ator) {
     return this.contratos.importacao(id, this.orgao(ator));
   }
+
+  /** Reconfere com o PNCP o que o órgão já importou (fase dos processos divulgados e valor dos contratos). */
+  @Post('reconferencia')
+  reconferir(@AtorAtual() ator: Ator) {
+    return this.contratos.iniciarReconferencia(this.orgao(ator));
+  }
+
+  @Get('reconferencia')
+  reconferencia(@AtorAtual() ator: Ator) {
+    return this.contratos.estadoReconferencia(this.orgao(ator));
+  }
 }

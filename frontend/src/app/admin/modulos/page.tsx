@@ -75,6 +75,7 @@ const MODULOS = [
   { codigo: 'PATRIMONIO', nome: 'Patrimônio', descricao: 'Controle de bens patrimoniais, manutenções, locações e etiquetas', icon: Landmark },
   { codigo: 'PROCESSOS', nome: 'Processo Eletrônico', descricao: 'Tramitação de processos, painel de andamento e Central de Aprovações', icon: FileText },
   { codigo: 'MIGRACAO_PROCESSOS', nome: 'Migração de Processos', descricao: 'Importação em lote, do PNCP, dos processos já feitos fora do sistema', icon: DownloadCloud },
+  { codigo: 'MIGRACAO_PORTAL_CR2', nome: 'Migração — Portal da Transparência (CR2)', descricao: 'Importa contratos vigentes e aditivos do portal CR2 do município, com leitura do PDF por IA. Ligar só no órgão que usa esse portal.', icon: DownloadCloud },
 ]
 
 export default function AdminModulosPage() {
