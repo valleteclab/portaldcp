@@ -3943,10 +3943,12 @@ export class MedicaoService {
     const creaPorUsuario = new Map<string, string>();
     const contratoDesignacaoPorUsuario = new Map<string, string>();
     const cargoPorUsuario = new Map<string, string>();
+    // Matrícula do cadastro atual, como o cargo (carimbo do fiscal)
+    const matriculaPorUsuario = new Map<string, string>();
     if (idsFiscais.length) {
       const usuariosFiscais = await this.usuarioRepository.find({
         where: { id: In(idsFiscais) },
-        select: ['id', 'crea', 'contrato_designacao', 'cargo'] as any,
+        select: ['id', 'crea', 'contrato_designacao', 'cargo', 'matricula'] as any,
       });
       for (const u of usuariosFiscais) {
         if ((u as any).crea) creaPorUsuario.set(u.id, String((u as any).crea));
@@ -3954,6 +3956,7 @@ export class MedicaoService {
           contratoDesignacaoPorUsuario.set(u.id, String((u as any).contrato_designacao));
         }
         if ((u as any).cargo) cargoPorUsuario.set(u.id, String((u as any).cargo));
+        if ((u as any).matricula) matriculaPorUsuario.set(u.id, String((u as any).matricula));
       }
     }
     // timestamp without time zone: o driver pg interpreta o valor do banco
@@ -4627,7 +4630,10 @@ export class MedicaoService {
               cargoPorUsuario.get(asFiscal.usuario_id || '') ||
               asFiscal.usuario_cargo ||
               'Fiscal de Contrato',
-            matricula: asFiscal.usuario_matricula || undefined,
+            matricula:
+              matriculaPorUsuario.get(asFiscal.usuario_id || '') ||
+              asFiscal.usuario_matricula ||
+              undefined,
             portaria: asFiscal.usuario_portaria || undefined,
             crea: creaPorUsuario.get(asFiscal.usuario_id || '') || undefined,
             contrato_designacao: contratoDesignacaoPorUsuario.get(asFiscal.usuario_id || '') || undefined,
@@ -4642,7 +4648,7 @@ export class MedicaoService {
           nome: a.usuario_nome,
           cpf: a.usuario_cpf_cnpj,
           cargo: cargoPorUsuario.get(a.usuario_id || '') || a.usuario_cargo || 'Fiscal de Contrato',
-          matricula: a.usuario_matricula || undefined,
+          matricula: matriculaPorUsuario.get(a.usuario_id || '') || a.usuario_matricula || undefined,
           portaria: a.usuario_portaria || undefined,
           crea: creaPorUsuario.get(a.usuario_id || '') || undefined,
           contrato_designacao: contratoDesignacaoPorUsuario.get(a.usuario_id || '') || undefined,
