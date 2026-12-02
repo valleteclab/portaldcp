@@ -148,7 +148,7 @@ export class MigracaoCr2Service {
    * É o mesmo contrato? Mesmo número (tolerante) e mesmo contratado — pelo CNPJ,
    * ou pelo nome quando o portal não tem o CNPJ. Quando as siglas do número
    * divergem ("014.2-PMI" × "014.02/2026-SECULT" são contratos diferentes do
-   * mesmo fornecedor), só vale se o início da vigência ou o valor coincidirem.
+   * mesmo fornecedor), só vale se o início da vigência coincidir.
    */
   private mesmoContrato(c: ContratoCr2, e: { numero: string; documento: string; nome: string; valor: number; inicio: string }): boolean {
     if (!numerosBatem(e.numero, c.numero, c.ano)) return false;
@@ -156,7 +156,8 @@ export class MigracaoCr2Service {
     const sa = siglasDoNumero(e.numero);
     const sb = siglasDoNumero(c.numero);
     if (!sa.size || !sb.size || [...sa].some((x) => sb.has(x))) return true;
-    return (!!c.vigencia_inicio && c.vigencia_inicio === e.inicio) || (c.valor > 0 && Math.abs(c.valor - e.valor) <= 0.01);
+    // o valor não serve de prova: lotes de secretarias diferentes repetem o mesmo valor (visto em Igarapé-Miri)
+    return !!c.vigencia_inicio && c.vigencia_inicio === e.inicio;
   }
 
   private suspeita(c: ContratoCr2, existentes: Awaited<ReturnType<MigracaoCr2Service['jaNoSistema']>>): Suspeita | null {
