@@ -2238,7 +2238,7 @@ export default function NovoProcessoPage() {
         <ChevronRight className="w-3 h-3" />
         <Link href="/orgao/fase-interna" className="hover:text-[#1351b4]">Fase Interna</Link>
         <ChevronRight className="w-3 h-3" />
-        <Link href="/orgao/fase-interna/processos" className="hover:text-[#1351b4]">Processos</Link>
+        <Link href="/orgao/processo?tipo=CONTRATACAO" className="hover:text-[#1351b4]">Processos</Link>
         <ChevronRight className="w-3 h-3" />
         <span className="text-[#1351b4] font-medium">Novo processo</span>
       </div>

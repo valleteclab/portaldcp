@@ -899,3 +899,47 @@ details[open] > .resumo::after {
     max-width: none;
   }
 }
+
+/* Contadores por fase da contratação, no alto da lista de processos: também filtram */
+.fases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.fase {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--linha);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tinta2);
+  font-size: 13px;
+  cursor: pointer;
+}
+.fase b {
+  color: var(--tinta);
+  font-size: 15px;
+}
+.fase:hover {
+  border-color: var(--azul);
+}
+.faseAtiva {
+  border-color: var(--azul);
+  background: var(--azul-fundo);
+  color: var(--azul-tinta);
+}
+.linkPerigo {
+  margin-left: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #b91c1c;
+  font: inherit;
+  cursor: pointer;
+}
+.linkPerigo:hover {
+  text-decoration: underline;
+}

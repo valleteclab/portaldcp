@@ -109,7 +109,7 @@ export function FaseInternaNav() {
     processoPathId === "novo" ? processoQueryId : processoPathId;
   const processoBase = processoId
     ? `/orgao/fase-interna/processos/${processoId}`
-    : "/orgao/fase-interna/processos";
+    : "/orgao/processo?tipo=CONTRATACAO";
   const isWizardFlow = pathname === "/orgao/fase-interna/processos/novo";
   const currentWizardStep = searchParams.get("step") || "dfd";
   const wizardHref = (step: string) =>
@@ -200,13 +200,7 @@ export function FaseInternaNav() {
       badge: tarefasCount ? tarefasCount.para_mim : undefined,
     },
     {
-      href: "/orgao/fase-interna/painel",
-      label: "Painel",
-      icon: LayoutDashboard,
-      exact: true,
-    },
-    {
-      href: "/orgao/fase-interna/processos",
+      href: "/orgao/processo?tipo=CONTRATACAO",
       label: "Processos",
       icon: ListChecks,
       badge: typeof procCount === "number" ? procCount : undefined,

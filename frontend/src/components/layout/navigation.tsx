@@ -193,7 +193,6 @@ export function Sidebar({ userType }: SidebarProps) {
     { href: "/orgao/andamento", label: "Andamento", icon: Activity, modulos: [ModuloSistema.PROCESSOS, ModuloSistema.LICITACOES] },
     // Área de trabalho do agente/pregoeiro: processos em fase externa com a próxima ação de cada um
     { href: "/orgao/area-de-trabalho", label: "Área de trabalho", icon: Briefcase, modulo: ModuloSistema.LICITACOES },
-    { href: "/orgao/licitacoes", label: "Licitações", icon: Gavel, modulo: ModuloSistema.LICITACOES },
     { href: "/orgao/fase-interna/processos/novo", label: "Novo processo", icon: Gavel, modulo: ModuloSistema.LICITACOES },
     // Migração: importa em lote, do PNCP, os processos já feitos fora (módulo próprio)
     { href: "/orgao/migracao-processos", label: "Migração de processos", icon: DownloadCloud, modulo: ModuloSistema.MIGRACAO_PROCESSOS },

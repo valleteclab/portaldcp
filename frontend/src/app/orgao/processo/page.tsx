@@ -1,12 +1,14 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { chamarProcessos, dataHora, rotuloDoTipo, textoDoErro, type ProcessoResumo } from "@/lib/processo/processo"
 import { TemaProcesso, estilos as s } from "@/components/processo/BlocosProcesso"
 import { ModuloSistema, useModulosOrgao } from "@/hooks/useModulosOrgao"
 import { API_URL, authFetch } from "@/lib/api"
+import { toast } from "sonner"
+import { useDialogoConfirmacao } from "@/components/licitacao/useDialogoConfirmacao"
 
 type TipoNovo = "OFICIO" | "CONTRATACAO" | "ADITIVO" | "RENOVACAO" | "AVULSO"
 
@@ -59,12 +61,34 @@ function ChipSituacao({ p }: { p: ProcessoResumo }) {
   return <span className={`${s.chip} ${cls}`}>{textoSituacao(p)}</span>
 }
 
+/** Recortes por fase da contratação: os contadores no alto da lista filtram por eles. */
+const FASES: Array<{ valor: "interna" | "externa" | "resultado" | "encerrada"; nome: string }> = [
+  { valor: "interna", nome: "Fase interna" },
+  { valor: "externa", nome: "Publicação e sessão" },
+  { valor: "resultado", nome: "Com resultado" },
+  { valor: "encerrada", nome: "Suspensos ou encerrados" },
+]
+
+/** Filtro inicial vindo do endereço (?tipo=CONTRATACAO): é para onde os endereços antigos de lista redirecionam. */
+function doEndereco(nome: string): string {
+  if (typeof window === "undefined") return ""
+  return new URLSearchParams(window.location.search).get(nome) ?? ""
+}
+
 /** Lista de processos do órgão (módulo Processo eletrônico) + "Novo processo" com todos os tipos. */
 export default function ListaProcessosPage() {
   const router = useRouter()
   const [resultado, setResultado] = useState<{ chave: string; itens: ProcessoResumo[]; erro: string | null } | null>(null)
   const [tipo, setTipo] = useState("")
+  // o filtro do endereço entra depois da montagem, para o campo e a lista mostrarem a mesma coisa
+  useEffect(() => {
+    const t = doEndereco("tipo")
+    if (t) setTipo(t)
+  }, [])
   const [situacao, setSituacao] = useState("ABERTO")
+  const [fase, setFase] = useState("")
+  const [recarga, setRecarga] = useState(0)
+  const { confirmar, dialogo } = useDialogoConfirmacao()
   const [busca, setBusca] = useState("")
   const [buscaAplicada, setBuscaAplicada] = useState("")
 
@@ -82,10 +106,39 @@ export default function ListaProcessosPage() {
   const [criando, setCriando] = useState(false)
   const [erroNovo, setErroNovo] = useState<string | null>(null)
 
-  const chave = [tipo, situacao, buscaAplicada.trim()].join("|")
+  const chave = [tipo, situacao, buscaAplicada.trim(), recarga].join("|")
   const carregando = resultado?.chave !== chave
   const itens = resultado?.chave === chave ? resultado.itens : []
   const erro = resultado?.chave === chave ? resultado.erro : null
+  // Contadores por fase (só contam as contratações, que são as que têm fase) e o recorte escolhido
+  const porFase = useMemo(() => {
+    const n: Record<string, number> = {}
+    for (const p of itens) if (p.etapa) n[p.etapa.tom] = (n[p.etapa.tom] ?? 0) + 1
+    return n
+  }, [itens])
+  const temFases = itens.some((p) => p.etapa)
+  const visiveis = fase ? itens.filter((p) => p.etapa?.tom === fase) : itens
+
+  /** Exclusão só antes da publicação (depois: revogar ou anular, dentro do processo). */
+  const excluir = async (p: ProcessoResumo) => {
+    if (!p.etapa) return
+    const ok = await confirmar({
+      titulo: `Excluir o processo ${p.numero}`,
+      mensagem: "O processo e os documentos da fase interna serão excluídos definitivamente. Só é possível antes da publicação — depois, use Revogar ou Anular.",
+      confirmarRotulo: "Excluir definitivamente",
+      destrutivo: true,
+    })
+    if (!ok) return
+    try {
+      const res = await authFetch(`${API_URL}/api/licitacoes/${p.etapa.licitacao_id}`, { method: "DELETE" })
+      const j = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(j?.message || `HTTP ${res.status}`)
+      toast.success("Processo excluído")
+      setRecarga((n) => n + 1)
+    } catch (e) {
+      toast.error(`Não foi possível excluir: ${(e as Error).message}`)
+    }
+  }
 
   useEffect(() => {
     let vivo = true
@@ -161,11 +214,19 @@ export default function ListaProcessosPage() {
 
   return (
     <TemaProcesso>
+      {dialogo}
       <div className={s.cabecalhoLista}>
         <h1>Processos</h1>
-        <button type="button" className={`${s.botao} ${s.primario}`} onClick={() => setNovo((v) => !v)} aria-expanded={novo}>
-          Novo processo
-        </button>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {!carregandoModulos && temAcesso(ModuloSistema.LICITACOES) && (
+            <Link className={`${s.botao} ${s.secundario}`} href="/orgao/fase-interna/processos/novo?modalidade=DISPENSA_ELETRONICA" title="Cotação eletrônica do art. 75 §3º — prazo, propostas, julgamento e contrato automáticos">
+              Nova dispensa
+            </Link>
+          )}
+          <button type="button" className={`${s.botao} ${s.primario}`} onClick={() => setNovo((v) => !v)} aria-expanded={novo}>
+            Novo processo
+          </button>
+        </div>
       </div>
 
       {novo ? (
@@ -325,6 +386,19 @@ export default function ListaProcessosPage() {
           </button>
         </form>
 
+        {!carregando && !erro && temFases && (
+          <div className={s.fases} role="group" aria-label="Filtrar pela fase da contratação">
+            <button type="button" className={`${s.fase} ${!fase ? s.faseAtiva : ""}`} onClick={() => setFase("")} aria-pressed={!fase}>
+              <b>{itens.length}</b> Todos
+            </button>
+            {FASES.filter((f) => porFase[f.valor]).map((f) => (
+              <button key={f.valor} type="button" className={`${s.fase} ${fase === f.valor ? s.faseAtiva : ""}`} onClick={() => setFase(fase === f.valor ? "" : f.valor)} aria-pressed={fase === f.valor}>
+                <b>{porFase[f.valor]}</b> {f.nome}
+              </button>
+            ))}
+          </div>
+        )}
+
         {carregando ? (
           <p className={s.vazio} role="status">
             Carregando...
@@ -333,7 +407,7 @@ export default function ListaProcessosPage() {
           <div className={s.erro} role="alert">
             {erro}
           </div>
-        ) : itens.length === 0 ? (
+        ) : visiveis.length === 0 ? (
           <p className={s.vazio}>Nenhum processo encontrado com esses filtros.</p>
         ) : (
           <>
@@ -347,10 +421,11 @@ export default function ListaProcessosPage() {
                     <th>Situação</th>
                     <th>Está com</th>
                     <th>Aberto em</th>
+                    <th aria-label="Ações" />
                   </tr>
                 </thead>
                 <tbody>
-                  {itens.map((p) => (
+                  {visiveis.map((p) => (
                     <tr key={p.id}>
                       <td style={{ whiteSpace: "nowrap" }}>
                         <Link className={s.link} href={`/orgao/processo/${p.id}`}>
@@ -371,13 +446,25 @@ export default function ListaProcessosPage() {
                       </td>
                       <td>{textoEstaCom(p)}</td>
                       <td style={{ whiteSpace: "nowrap" }}>{dataHora(p.aberto_em).slice(0, 10)}</td>
+                      <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
+                        {p.etapa && (
+                          <Link className={s.link} href={`/orgao/processos/${p.etapa.licitacao_id}`} title="Planejamento, publicação, sessão, resultado e contrato">
+                            Abrir a contratação
+                          </Link>
+                        )}
+                        {p.etapa?.tom === "interna" && p.situacao !== "ENCERRADO" && (
+                          <button type="button" className={s.linkPerigo} onClick={() => excluir(p)}>
+                            Excluir
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
             <div className={s.cartoes}>
-              {itens.map((p) => (
+              {visiveis.map((p) => (
                 <Link key={p.id} href={`/orgao/processo/${p.id}`} className={s.cartao}>
                   <strong>{p.numero}</strong>
                   <span>{p.objeto}</span>

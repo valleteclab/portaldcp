@@ -43,7 +43,7 @@ function Redirecionador({ area }: { area: 'orgao' | 'fornecedor' }) {
     return (
       <div className="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-center">
         <p className="text-slate-700">{erro}</p>
-        <Link href={area === 'orgao' ? '/orgao/licitacoes' : '/fornecedor/participacoes'} className="text-sm font-medium text-blue-700 hover:underline">
+        <Link href={area === 'orgao' ? '/orgao/processo?tipo=CONTRATACAO' : '/fornecedor/participacoes'} className="text-sm font-medium text-blue-700 hover:underline">
           {area === 'orgao' ? 'Ir para os processos' : 'Ir para minhas participações'}
         </Link>
       </div>
