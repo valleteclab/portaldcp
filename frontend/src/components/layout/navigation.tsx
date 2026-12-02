@@ -10,6 +10,7 @@ import {
   FileText,
   Gavel,
   LayoutDashboard,
+  ChevronDown,
   LogOut,
   Settings,
   User,
@@ -38,7 +39,6 @@ import {
   Users,
   Inbox,
   Menu,
-  Tv,
   Activity,
   Briefcase,
   GitBranch,
@@ -52,6 +52,28 @@ import { NotificacoesBadge } from "@/components/NotificacoesBadge"
 import { API_URL, getAssetUrl } from "@/lib/api"
 import { atualizarContagemTarefas, useContagemTarefas } from "@/lib/tarefas"
 import { carregarPendenciaDfd } from "@/lib/demandas/pendencia-dfd"
+
+/**
+ * Grupos do menu do órgão (02/12/2026): a lista única passou de 45 itens. O que
+ * a pessoa usa todo dia fica solto no alto; o resto entra num grupo recolhível.
+ * Grupo com um item só visível aparece solto, sem cabeçalho.
+ */
+const GRUPOS_ORGAO: Array<{ nome: string; rotas: string[] }> = [
+  { nome: "Planejamento", rotas: ["/orgao/demandas", "/orgao/pca"] },
+  { nome: "Processos", rotas: ["/orgao/processo", "/orgao/andamento", "/orgao/area-de-trabalho", "/orgao/atas", "/orgao/credenciamentos"] },
+  { nome: "Contratos", rotas: ["/orgao/contratos", "/orgao/medicoes-v2", "/orgao/relatorios", "/orgao/agente-contratos", "/orgao/analisar-contrato", "/orgao/portal-assinaturas"] },
+  { nome: "Almoxarifado", rotas: ["/orgao/almoxarifado", "/orgao/fiscal"] },
+  { nome: "Frota", rotas: ["/orgao/frota"] },
+  { nome: "Patrimônio", rotas: ["/orgao/patrimonio"] },
+  { nome: "Comunicação", rotas: ["/orgao/emails", "/orgao/whatsapp"] },
+  { nome: "Administração", rotas: ["/orgao/fornecedores", "/orgao/pncp", "/orgao/migracao-processos", "/orgao/workflows", "/orgao/configuracoes"] },
+]
+
+/** Grupo de uma rota do órgão; null = item solto no alto (Dashboard, Minhas tarefas, Aprovações). */
+function grupoDaRota(href: string): string | null {
+  const limpo = href.split("?")[0]
+  return GRUPOS_ORGAO.find((g) => g.rotas.some((r) => limpo === r || limpo.startsWith(r + "/")))?.nome ?? null
+}
 
 interface SidebarProps {
   userType: 'fornecedor' | 'orgao'
@@ -74,6 +96,8 @@ interface MenuLink {
 const EVENTO_MENU_LATERAL = 'menu-lateral:alternar'
 
 export function Sidebar({ userType }: SidebarProps) {
+  // Grupos abertos à mão; sem escolha, fica aberto só o grupo da tela atual
+  const [gruposAbertos, setGruposAbertos] = useState<Record<string, boolean>>({})
   const pathname = usePathname()
   const router = useRouter()
   // Gaveta aberta NA página atual: navegou, fecha sozinha
@@ -193,13 +217,10 @@ export function Sidebar({ userType }: SidebarProps) {
     { href: "/orgao/andamento", label: "Andamento", icon: Activity, modulos: [ModuloSistema.PROCESSOS, ModuloSistema.LICITACOES] },
     // Área de trabalho do agente/pregoeiro: processos em fase externa com a próxima ação de cada um
     { href: "/orgao/area-de-trabalho", label: "Área de trabalho", icon: Briefcase, modulo: ModuloSistema.LICITACOES },
-    { href: "/orgao/fase-interna/processos/novo", label: "Novo processo", icon: Gavel, modulo: ModuloSistema.LICITACOES },
     // Migração: importa em lote, do PNCP, os processos já feitos fora (módulo próprio)
     { href: "/orgao/migracao-processos", label: "Migração de processos", icon: DownloadCloud, modulo: ModuloSistema.MIGRACAO_PROCESSOS },
     // Fase interna (Entrega 2): a entrada da área é a caixa de tarefas do usuário
     { href: "/orgao/fase-interna", label: "Minhas tarefas", icon: Inbox, modulo: ModuloSistema.LICITACOES },
-    // Painel para TV (link sem login para a TV do setor) — o administrador gera em Configurações
-    { href: "/orgao/configuracoes?tab=painel-tv", label: "Painel para TV", icon: Tv, modulo: ModuloSistema.LICITACOES, requerRole: 'ADMIN' },
     // Aprovações: documentos da fase interna (fluxo por etapa) para todos; demais abas conforme a permissão
     // Central de Aprovações: NÃO é tela do processo eletrônico. Aprova contrato,
     // requisição, medição e OS — o dia a dia do órgão. Travar por módulo aqui
@@ -302,6 +323,14 @@ export function Sidebar({ userType }: SidebarProps) {
   }
 
   const links = getFilteredLinks(userType === 'fornecedor' ? fornecedorLinks : orgaoLinks)
+  // Item ativo: o endereço exato; senão, o item cujo caminho é o prefixo mais longo da tela aberta
+  const ativo = (() => {
+    const exato = links.find((l) => l.href === pathname)
+    if (exato) return exato.href
+    const candidatos = links.filter((l) => l.href !== '/orgao' && l.href !== '/fornecedor' && pathname.startsWith(l.href.split('?')[0] + '/'))
+    return candidatos.sort((x, y) => y.href.length - x.href.length)[0]?.href ?? null
+  })()
+  const grupoAtivo = userType === 'orgao' && ativo ? grupoDaRota(ativo) : null
 
   return (
     <>
@@ -340,9 +369,10 @@ export function Sidebar({ userType }: SidebarProps) {
       </div>
 
       <nav className="flex-1 p-4">
-        <ul className="space-y-2">
-          {links.map((link) => {
-            const isActive = pathname === link.href
+        <ul className="space-y-1">
+          {(() => {
+            const item = (link: MenuLink) => {
+            const isActive = link.href === ativo
             const Icon = link.icon
             return (
               <li key={link.href}>
@@ -375,7 +405,35 @@ export function Sidebar({ userType }: SidebarProps) {
                 </Link>
               </li>
             )
-          })}
+            }
+            if (userType !== 'orgao') return links.map(item)
+            const soltos = links.filter((l) => !grupoDaRota(l.href))
+            return (
+              <>
+                {soltos.map(item)}
+                {GRUPOS_ORGAO.map((g) => {
+                  const dele = links.filter((l) => grupoDaRota(l.href) === g.nome)
+                  if (!dele.length) return null
+                  if (dele.length === 1) return item(dele[0])
+                  const aberto = gruposAbertos[g.nome] ?? g.nome === grupoAtivo
+                  return (
+                    <li key={g.nome} className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setGruposAbertos((m) => ({ ...m, [g.nome]: !aberto }))}
+                        aria-expanded={aberto}
+                        className={`flex w-full items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold uppercase tracking-wide transition-colors ${g.nome === grupoAtivo ? 'text-blue-300' : 'text-slate-400'} hover:bg-slate-800 hover:text-white`}
+                      >
+                        <span className="flex-1 text-left">{g.nome}</span>
+                        <ChevronDown className={`h-4 w-4 transition-transform ${aberto ? 'rotate-180' : ''}`} />
+                      </button>
+                      {aberto && <ul className="mt-1 space-y-1">{dele.map(item)}</ul>}
+                    </li>
+                  )
+                })}
+              </>
+            )
+          })()}
         </ul>
       </nav>
 
