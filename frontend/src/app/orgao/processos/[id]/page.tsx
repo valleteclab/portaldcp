@@ -155,7 +155,7 @@ export default function ProcessoPage() {
       const j = await res.json().catch(() => null)
       if (!res.ok) throw new Error(j?.message || `HTTP ${res.status}`)
       toast.success("Processo excluído")
-      router.push("/orgao/licitacoes")
+      router.push("/orgao/processo?tipo=CONTRATACAO")
     } catch (e: any) {
       toast.error(`Não foi possível excluir: ${e.message}`)
     }

@@ -486,10 +486,10 @@ export default function OrgaoDashboard() {
               </Link>
             )}
             {temAcesso(ModuloSistema.LICITACOES) && (
-              <Link href="/orgao/licitacoes" className="block">
+              <Link href="/orgao/processo?tipo=CONTRATACAO" className="block">
                 <Button variant="outline" className="w-full justify-start">
                   <FileText className="mr-2 h-4 w-4" />
-                  Ver Licitações
+                  Ver contratações
                 </Button>
               </Link>
             )}

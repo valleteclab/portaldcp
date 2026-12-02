@@ -390,7 +390,7 @@ function FaseInternaFeitaFora() {
       <nav aria-label="Trilha" className="flex items-center gap-1.5 text-xs text-gray-500 px-6 py-3 border-b border-gray-100 shrink-0">
         <Home className="w-3.5 h-3.5" aria-hidden="true" />
         <ChevronRight className="w-3 h-3" aria-hidden="true" />
-        <Link href="/orgao/fase-interna/processos" className="hover:text-[#1351b4]">Processos</Link>
+        <Link href="/orgao/processo?tipo=CONTRATACAO" className="hover:text-[#1351b4]">Processos</Link>
         <ChevronRight className="w-3 h-3" aria-hidden="true" />
         <span className="text-[#1351b4] font-medium">Fase interna feita fora do sistema</span>
       </nav>
