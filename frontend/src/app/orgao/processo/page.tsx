@@ -48,6 +48,14 @@ function textoEstaCom(p: ProcessoResumo): string {
   return c.recebida ? quem : `${quem} (a receber)`
 }
 
+/**
+ * Para onde o número leva: a tela de trabalho da fase em que o processo está.
+ * Contratação que já passou da fase interna abre na tela da contratação; o resto, na tramitação.
+ */
+function destinoDe(p: ProcessoResumo): string {
+  return p.etapa && (p.etapa.tom === "externa" || p.etapa.tom === "resultado") ? `/orgao/processos/${p.etapa.licitacao_id}` : `/orgao/processo/${p.id}`
+}
+
 /** Situação para a lista: a etapa da licitação, quando houver (antes: só "Em andamento"/"Encerrado"). */
 function textoSituacao(p: ProcessoResumo): string {
   if (p.etapa) return p.etapa.rotulo
@@ -428,7 +436,7 @@ export default function ListaProcessosPage() {
                   {visiveis.map((p) => (
                     <tr key={p.id}>
                       <td style={{ whiteSpace: "nowrap" }}>
-                        <Link className={s.link} href={`/orgao/processo/${p.id}`}>
+                        <Link className={s.link} href={destinoDe(p)}>
                           {p.numero}
                         </Link>
                       </td>
@@ -447,11 +455,6 @@ export default function ListaProcessosPage() {
                       <td>{textoEstaCom(p)}</td>
                       <td style={{ whiteSpace: "nowrap" }}>{dataHora(p.aberto_em).slice(0, 10)}</td>
                       <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
-                        {p.etapa && (
-                          <Link className={s.link} href={`/orgao/processos/${p.etapa.licitacao_id}`} title="Planejamento, publicação, sessão, resultado e contrato">
-                            Abrir a contratação
-                          </Link>
-                        )}
                         {p.etapa?.tom === "interna" && p.situacao !== "ENCERRADO" && (
                           <button type="button" className={s.linkPerigo} onClick={() => excluir(p)}>
                             Excluir
@@ -465,7 +468,7 @@ export default function ListaProcessosPage() {
             </div>
             <div className={s.cartoes}>
               {visiveis.map((p) => (
-                <Link key={p.id} href={`/orgao/processo/${p.id}`} className={s.cartao}>
+                <Link key={p.id} href={destinoDe(p)} className={s.cartao}>
                   <strong>{p.numero}</strong>
                   <span>{p.objeto}</span>
                   <span className={s.pecaMeta}>

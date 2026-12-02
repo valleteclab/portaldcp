@@ -932,7 +932,7 @@ details[open] > .resumo::after {
   color: var(--azul-tinta);
 }
 .linkPerigo {
-  margin-left: 12px;
+  margin-left: 0;
   padding: 0;
   border: 0;
   background: none;
