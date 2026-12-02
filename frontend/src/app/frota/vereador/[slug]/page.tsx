@@ -81,12 +81,14 @@ export default function VereadorSlugPage() {
 
   // Novo pedido
   const [formPedido, setFormPedido] = useState({
-    veiculo_placa: '', tipo_combustivel: 'GASOLINA',
+    veiculo_placa: '', veiculo_modelo: '', tipo_combustivel: 'GASOLINA',
     finalidade: '', km_hodometro: '', observacoes: '',
   })
   const [qtdOutro, setQtdOutro] = useState('')
   const [veiculos, setVeiculos] = useState<VeiculoOpcao[]>([])
   const [placaManual, setPlacaManual] = useState(false)
+  // Placa digitada à mão (sem lista, ou escolheu digitar): veículo avulso, de fora do cadastro da frota
+  const avulso = placaManual || veiculos.length === 0
   const [cancelandoId, setCancelandoId] = useState<string | null>(null)
   // Pedir liberação de cota ao gestor
   const [modalExtra, setModalExtra] = useState(false)
@@ -199,6 +201,9 @@ export default function VereadorSlugPage() {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           veiculo_placa: formPedido.veiculo_placa.toUpperCase(),
+          // Da lista = frota. Digitada à mão: o servidor decide pela placa (se for da frota, vincula; senão, avulso)
+          veiculo_categoria: avulso ? undefined : 'FROTA',
+          veiculo_modelo: avulso ? formPedido.veiculo_modelo : undefined,
           tipo_combustivel: formPedido.tipo_combustivel,
           quantidade_autorizada: qtd,
           finalidade: formPedido.finalidade,
@@ -208,7 +213,7 @@ export default function VereadorSlugPage() {
       })
       if (!res.ok) { const e = await res.json().catch(() => ({})); toast.error(e.message || 'Erro ao enviar'); return }
       setPedidoSucesso(true)
-      setFormPedido({ veiculo_placa: '', tipo_combustivel: 'GASOLINA', finalidade: '', km_hodometro: '', observacoes: '' })
+      setFormPedido({ veiculo_placa: '', veiculo_modelo: '', tipo_combustivel: 'GASOLINA', finalidade: '', km_hodometro: '', observacoes: '' })
       setQtdSelecionada(30)
       setTimeout(() => { setPedidoSucesso(false); setTab('inicio'); carregarDados(token!) }, 2000)
     } finally { setEnviandoPedido(false) }
@@ -614,7 +619,7 @@ export default function VereadorSlugPage() {
                 {/* Com veículos vinculados ao acesso, o pedido só vale para eles (o servidor recusa outra placa) */}
                 {!(data?.credencial?.veiculo_ids?.length) && (
                   <button type="button" onClick={() => { setPlacaManual(true); setFormPedido({ ...formPedido, veiculo_placa: '' }) }}
-                    className="text-xs text-slate-500 underline">Veículo não está na lista — digitar a placa</button>
+                    className="text-xs text-slate-500 underline">Veículo avulso (não é da frota) — digitar a placa</button>
                 )}
               </>
             ) : (
@@ -625,9 +630,17 @@ export default function VereadorSlugPage() {
                   value={formPedido.veiculo_placa}
                   onChange={e => setFormPedido({ ...formPedido, veiculo_placa: e.target.value.toUpperCase() })}
                 />
+                <input
+                  className="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-orange-400"
+                  placeholder="Modelo do veículo (ex.: Hilux)"
+                  aria-label="Modelo do veículo avulso"
+                  value={formPedido.veiculo_modelo}
+                  onChange={e => setFormPedido({ ...formPedido, veiculo_modelo: e.target.value })}
+                />
+                <p className="text-xs text-amber-700">Veículo avulso: de fora da frota do órgão. O pedido fica marcado assim para o gestor.</p>
                 {veiculos.length > 0 && (
                   <button type="button" onClick={() => { setPlacaManual(false); setFormPedido({ ...formPedido, veiculo_placa: '' }) }}
-                    className="text-xs text-slate-500 underline">Escolher da lista de veículos</button>
+                    className="text-xs text-slate-500 underline">É da frota — escolher da lista de veículos</button>
                 )}
               </>
             )}
@@ -705,7 +718,7 @@ export default function VereadorSlugPage() {
             </p>
           )}
           <button onClick={handleEnviarPedido}
-            disabled={enviandoPedido || excedeCota || !formPedido.veiculo_placa || !formPedido.finalidade || (qtdSelecionada === 'outro' && !qtdOutro)}
+            disabled={enviandoPedido || excedeCota || !formPedido.veiculo_placa || (avulso && !formPedido.veiculo_modelo.trim()) || !formPedido.finalidade || (qtdSelecionada === 'outro' && !qtdOutro)}
             className="w-full bg-orange-500 hover:bg-orange-600 disabled:opacity-50 text-white font-semibold py-4 rounded-xl flex items-center justify-center gap-2">
             {enviandoPedido ? <Loader2 className="w-5 h-5 animate-spin" /> : <><Fuel className="w-5 h-5" /> Enviar Pedido para Aprovação</>}
           </button>

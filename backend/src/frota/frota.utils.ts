@@ -62,6 +62,8 @@ export function dadosDoPedidoDoSolicitante(body: any): Record<string, unknown> {
   return {
     veiculo_id: texto(body?.veiculo_id, 40),
     veiculo_placa: texto(body?.veiculo_placa, 12)?.toUpperCase(),
+    veiculo_modelo: texto(body?.veiculo_modelo, 120),
+    veiculo_categoria: body?.veiculo_categoria === 'AVULSO' || body?.veiculo_categoria === 'FROTA' ? body.veiculo_categoria : undefined,
     tipo_combustivel: texto(body?.tipo_combustivel, 30),
     quantidade_autorizada: body?.quantidade_autorizada,
     finalidade: texto(body?.finalidade, 300),
@@ -86,4 +88,12 @@ export function litrosLiberados(pedido: number, informado: unknown): { litros: n
   if (n === null) return { erro: 'Informe os litros liberados (maior que zero).' };
   if (n > pedido + 0.0005) return { erro: `Não é possível liberar mais do que foi pedido (${pedido.toLocaleString('pt-BR', { maximumFractionDigits: 3 })} L).` };
   return { litros: n };
+}
+
+export type CategoriaVeiculo = 'FROTA' | 'AVULSO';
+
+/** Categoria do veículo de um pedido; nos antigos (sem o campo), frota é quem tem veículo cadastrado vinculado. */
+export function categoriaDoVeiculo(r: { veiculo_categoria?: string | null; veiculo_id?: string | null }): CategoriaVeiculo {
+  if (r.veiculo_categoria === 'FROTA' || r.veiculo_categoria === 'AVULSO') return r.veiculo_categoria;
+  return r.veiculo_id ? 'FROTA' : 'AVULSO';
 }

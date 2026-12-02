@@ -30,7 +30,7 @@ interface Contrato { id: string; numero_contrato: string; fornecedor_nome: strin
 
 interface Requisicao {
   id: string; codigo: string; codigo_posto?: string; solicitante_nome: string; solicitante_cargo?: string
-  veiculo_placa: string; veiculo_modelo?: string; tipo_combustivel: string
+  veiculo_placa: string; veiculo_modelo?: string; veiculo_categoria?: 'FROTA' | 'AVULSO' | null; veiculo_id?: string | null; tipo_combustivel: string
   quantidade_autorizada: number; quantidade_solicitada?: number | null; quantidade_abastecida?: number; finalidade: string
   status: string; data_requisicao: string; data_autorizacao?: string
   autorizado_por?: string; motivo_negacao?: string; data_abastecimento?: string
@@ -63,7 +63,7 @@ const statusBadge = (s: string) => {
 }
 
 const vazio = {
-  solicitante_nome: '', solicitante_cargo: '', veiculo_id: '', veiculo_placa: '',
+  solicitante_nome: '', solicitante_cargo: '', veiculo_categoria: 'FROTA' as 'FROTA' | 'AVULSO', veiculo_id: '', veiculo_placa: '',
   veiculo_modelo: '', tipo_combustivel: 'GASOLINA', quantidade_autorizada: '',
   finalidade: '', data_requisicao: new Date().toISOString().split('T')[0], observacoes: '',
 }
@@ -342,7 +342,10 @@ export default function RequisicoesPage() {
                     )}
                   </TableCell>
                   <TableCell>
-                    <p className="font-mono font-semibold text-sm">{r.veiculo_placa}</p>
+                    <p className="font-mono font-semibold text-sm">
+                      {r.veiculo_placa}
+                      {(r.veiculo_categoria ?? (r.veiculo_id ? 'FROTA' : 'AVULSO')) === 'AVULSO' && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 font-sans text-[10px] font-semibold uppercase text-amber-800">Avulso</span>}
+                    </p>
                     {r.veiculo_modelo && <p className="text-xs text-gray-400">{r.veiculo_modelo}</p>}
                   </TableCell>
                   <TableCell className="text-sm">{LABEL_COMB[r.tipo_combustivel] || r.tipo_combustivel}</TableCell>
@@ -439,27 +442,44 @@ export default function RequisicoesPage() {
                 onChange={e => setForm({ ...form, data_requisicao: e.target.value })} />
             </div>
             <div className="space-y-1.5 col-span-2">
-              <Label>Veículo (cadastrado)</Label>
-              <Select value={form.veiculo_id || '_nenhum'} onValueChange={v => onVeiculoChange(v === '_nenhum' ? '' : v)}>
-                <SelectTrigger><SelectValue placeholder="Selecione o veículo (opcional)" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="_nenhum">Informar manualmente</SelectItem>
-                  {veiculos.filter(v => v.ativo !== false).map(v => (
-                    <SelectItem key={v.id} value={v.id}>{v.placa} — {v.modelo} ({v.marca})</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Label>Veículo *</Label>
+              <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Categoria do veículo">
+                {([['FROTA', 'Da frota', 'Veículo oficial, cadastrado'], ['AVULSO', 'Avulso', 'De fora do cadastro (particular, cedido)']] as const).map(([valor, nome, texto]) => (
+                  <button key={valor} type="button" role="radio" aria-checked={form.veiculo_categoria === valor}
+                    onClick={() => setForm(f => ({ ...f, veiculo_categoria: valor, veiculo_id: '', veiculo_placa: '', veiculo_modelo: '' }))}
+                    className={`rounded-lg border px-3 py-2 text-left text-sm ${form.veiculo_categoria === valor ? 'border-blue-600 bg-blue-50' : 'border-slate-200 hover:border-slate-300'}`}>
+                    <span className="font-semibold">{nome}</span>
+                    <span className="block text-xs text-muted-foreground">{texto}</span>
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="space-y-1.5">
-              <Label>Placa *</Label>
-              <Input placeholder="ABC-1234" value={form.veiculo_placa}
-                onChange={e => setForm({ ...form, veiculo_placa: e.target.value.toUpperCase() })} />
-            </div>
-            <div className="space-y-1.5">
-              <Label>Modelo do Veículo</Label>
-              <Input placeholder="Ex: Montana (Chevrolet)"
-                value={form.veiculo_modelo} onChange={e => setForm({ ...form, veiculo_modelo: e.target.value })} />
-            </div>
+            {form.veiculo_categoria === 'FROTA' ? (
+              <div className="space-y-1.5 col-span-2">
+                <Select value={form.veiculo_id || undefined} onValueChange={v => onVeiculoChange(v)}>
+                  <SelectTrigger><SelectValue placeholder="Selecione o veículo da frota" /></SelectTrigger>
+                  <SelectContent>
+                    {veiculos.filter(v => v.ativo !== false).map(v => (
+                      <SelectItem key={v.id} value={v.id}>{v.placa} — {v.modelo} ({v.marca})</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {!veiculos.some(v => v.ativo !== false) && <p className="text-xs text-amber-700">Nenhum veículo cadastrado na frota. Cadastre em Frota e Combustível, ou marque o veículo como avulso.</p>}
+              </div>
+            ) : (
+              <>
+                <div className="space-y-1.5">
+                  <Label>Placa *</Label>
+                  <Input placeholder="ABC-1234" value={form.veiculo_placa}
+                    onChange={e => setForm({ ...form, veiculo_placa: e.target.value.toUpperCase() })} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Modelo do veículo *</Label>
+                  <Input placeholder="Ex: Hilux (Toyota)"
+                    value={form.veiculo_modelo} onChange={e => setForm({ ...form, veiculo_modelo: e.target.value })} />
+                </div>
+              </>
+            )}
             <div className="space-y-1.5">
               <Label>Tipo Combustível *</Label>
               <Select value={form.tipo_combustivel} onValueChange={v => setForm({ ...form, tipo_combustivel: v })}>
@@ -498,7 +518,7 @@ export default function RequisicoesPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setModalOpen(false)}>Cancelar</Button>
-            <Button onClick={salvar} disabled={actionLoading || !form.solicitante_nome || !form.veiculo_placa || !form.finalidade || !form.quantidade_autorizada}>
+            <Button onClick={salvar} disabled={actionLoading || !form.solicitante_nome || !form.veiculo_placa || (form.veiculo_categoria === 'AVULSO' && !form.veiculo_modelo.trim()) || !form.finalidade || !form.quantidade_autorizada}>
               {actionLoading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
               Criar Requisição
             </Button>
