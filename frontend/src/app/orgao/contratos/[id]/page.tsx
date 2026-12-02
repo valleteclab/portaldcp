@@ -1,5 +1,6 @@
 'use client'
 
+import { SecretariasDoContrato } from "@/components/secretarias/SecretariasDoContrato"
 import { useState, useEffect } from 'react'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -2234,6 +2235,8 @@ export default function DetalheContratoOrgaoPage() {
                   <p className="text-sm text-gray-500">CNPJ: {contrato.fornecedor_cnpj}</p>
                 </CardContent>
               </Card>
+
+              <SecretariasDoContrato contrato={contrato as any} orgaoId={(contrato as any).orgao_id} onSalvo={carregarDados} />
 
               <Card>
                 <CardHeader><CardTitle className="flex items-center gap-2"><User className="w-5 h-5" />Responsáveis</CardTitle></CardHeader>

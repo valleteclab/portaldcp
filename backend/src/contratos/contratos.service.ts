@@ -1,3 +1,4 @@
+import { EntradaSecretarias, ErroSecretarias, normalizarSecretarias } from './secretarias-contrato';
 import { Injectable, NotFoundException, BadRequestException, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between, LessThan, LessThanOrEqual, MoreThan, MoreThanOrEqual, In, Brackets, Not } from 'typeorm';
@@ -997,6 +998,30 @@ export class ContratosService implements OnModuleInit {
       where: numeros.map((n) => ({ numero_contrato: n, orgao_id: orgaoId })),
       select: ['id', 'numero_contrato'],
     });
+  }
+
+  /** Secretaria dona do contrato, quem ele atende e o limite (orçamento) de cada secretaria. */
+  async definirSecretarias(id: string, entrada: EntradaSecretarias, usuarioId?: string, usuarioNome?: string): Promise<Contrato> {
+    const contrato = await this.findOne(id);
+    const unidades: Array<{ id: string }> = await this.contratoRepository.manager.query(`SELECT id::text AS id FROM unidades_orgao WHERE orgao_id::text = $1`, [contrato.orgao_id]);
+    let novo;
+    try {
+      novo = normalizarSecretarias(entrada, unidades.map((u) => u.id), Number(contrato.valor_global) || 0);
+    } catch (e) {
+      if (e instanceof ErroSecretarias) throw new BadRequestException(e.message);
+      throw e;
+    }
+    await this.contratoRepository.update(id, novo as any);
+    await this.registrarHistorico({
+      contrato_id: id,
+      tipo_acao: TipoAcaoContrato.EDITADO,
+      descricao: novo.unidade_id
+        ? `Secretarias do contrato definidas: ${novo.atende_todas ? 'atende todas as secretarias' : `atende ${novo.secretarias_atendidas?.length ?? 1} secretaria(s)`}${novo.secretarias_atendidas?.some((a) => a.limite_valor != null) ? ', com limite por secretaria' : ''}.`
+        : 'Secretaria do contrato removida: volta a ser do órgão inteiro.',
+      usuario_id: usuarioId,
+      usuario_nome: usuarioNome,
+    } as any);
+    return this.findOne(id);
   }
 
   async atualizar(id: string, dados: Partial<Contrato>, usuarioId?: string, usuarioNome?: string): Promise<Contrato> {

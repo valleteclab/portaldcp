@@ -1,3 +1,4 @@
+import type { EntradaSecretarias } from './secretarias-contrato';
 import {
   Controller,
   Get,
@@ -238,6 +239,19 @@ export class ContratosController {
     this.validarPropriedade(request.user, contrato.orgao_id);
     const userName = await this.resolveUserName(request.user);
     return this.contratosService.atualizar(id, dados, request.user.sub, userName);
+  }
+
+  /** Secretaria dona, quem o contrato atende e o limite de cada secretaria. */
+  @Put(':id/secretarias')
+  async definirSecretarias(
+    @Param('id') id: string,
+    @Body() dados: EntradaSecretarias,
+    @Req() request: { user: JwtPayload },
+  ) {
+    const contrato = await this.contratosService.findOne(id);
+    this.validarPropriedade(request.user, contrato.orgao_id);
+    const userName = await this.resolveUserName(request.user);
+    return this.contratosService.definirSecretarias(id, dados, request.user.sub, userName);
   }
 
   @Patch(':id/status')

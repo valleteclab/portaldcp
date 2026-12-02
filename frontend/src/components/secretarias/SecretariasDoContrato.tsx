@@ -1,0 +1,164 @@
+"use client"
+
+/**
+ * Secretarias do contrato: a dona, quem ele atende e o limite (orçamento) de
+ * cada secretaria. Etapa 1: só registra — ainda não trava consumo. Não aparece
+ * em órgão sem secretarias cadastradas.
+ */
+import { useEffect, useMemo, useState } from "react"
+import { toast } from "sonner"
+import { API_URL, authFetch } from "@/lib/api"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Landmark, Loader2 } from "lucide-react"
+import { useSecretarias } from "./SecretariasCard"
+
+type Modo = "TODAS" | "DONA" | "LISTA"
+interface Atendida { unidade_id: string; limite_valor: number | null }
+export interface ContratoComSecretarias { id: string; orgao_id?: string; valor_global?: number | string; unidade_id?: string | null; atende_todas?: boolean; secretarias_atendidas?: Atendida[] | null }
+
+const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })
+const MODOS: Array<{ valor: Modo; nome: string; texto: string }> = [
+  { valor: "TODAS", nome: "Todas as secretarias", texto: "Contrato geral, no CNPJ da prefeitura" },
+  { valor: "DONA", nome: "Só a secretaria dona", texto: "Contrato de uma secretaria ou fundo" },
+  { valor: "LISTA", nome: "Algumas secretarias", texto: "A dona e as que você marcar" },
+]
+
+export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato: ContratoComSecretarias; orgaoId: string | null | undefined; onSalvo: () => void }) {
+  const { secretarias } = useSecretarias(orgaoId)
+  const [aberto, setAberto] = useState(false)
+  const [dona, setDona] = useState("")
+  const [modo, setModo] = useState<Modo>("DONA")
+  const [marcadas, setMarcadas] = useState<Set<string>>(new Set())
+  const [limites, setLimites] = useState<Record<string, string>>({})
+  const [salvando, setSalvando] = useState(false)
+
+  const nomeDe = (id?: string | null) => { const s = secretarias.find((x) => x.id === id); return s ? s.sigla || s.nome : "—" }
+  const atendidas = contrato.secretarias_atendidas ?? []
+  const valor = Number(contrato.valor_global) || 0
+
+  useEffect(() => {
+    if (!aberto) return
+    const d = contrato.unidade_id || ""
+    setDona(d)
+    setModo(!d ? (secretarias.find((s) => s.principal) ? "TODAS" : "DONA") : contrato.atende_todas ? "TODAS" : atendidas.length > 1 ? "LISTA" : "DONA")
+    setMarcadas(new Set(atendidas.map((a) => a.unidade_id)))
+    setLimites(Object.fromEntries(atendidas.filter((a) => a.limite_valor != null).map((a) => [a.unidade_id, String(a.limite_valor)])))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aberto])
+
+  // Quem aparece para receber limite: todas (contrato geral), a dona (só dela) ou as marcadas (lista)
+  const linhas = useMemo(() => secretarias.filter((s) => (modo === "TODAS" ? true : modo === "DONA" ? s.id === dona : s.id === dona || marcadas.has(s.id))), [secretarias, modo, dona, marcadas])
+  const somaLimites = linhas.reduce((t, s) => t + (Number(String(limites[s.id] ?? "").replace(",", ".")) || 0), 0)
+
+  if (!secretarias.length) return null
+
+  const salvar = async (limpar = false) => {
+    setSalvando(true)
+    try {
+      const corpo = limpar ? { unidade_id: null } : {
+        unidade_id: dona, atende: modo,
+        atendidas: linhas.map((s) => ({ unidade_id: s.id, limite_valor: String(limites[s.id] ?? "").trim() ? Number(String(limites[s.id]).replace(",", ".")) : null })),
+      }
+      const r = await authFetch(`${API_URL}/api/contratos/${contrato.id}/secretarias`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) })
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.message || "Não foi possível salvar.")
+      setAberto(false); onSalvo(); toast.success("Secretarias do contrato atualizadas.")
+    } catch (e) { toast.error((e as Error).message) } finally { setSalvando(false) }
+  }
+
+  return (
+    <Card>
+      <CardHeader><CardTitle className="flex items-center gap-2"><Landmark className="h-5 w-5" />Secretarias</CardTitle></CardHeader>
+      <CardContent className="space-y-3">
+        {!contrato.unidade_id ? (
+          <p className="text-sm text-gray-500">Sem secretaria definida: o contrato é do órgão inteiro.</p>
+        ) : (
+          <>
+            <div><p className="text-sm text-gray-500">Secretaria dona</p><p className="font-medium">{nomeDe(contrato.unidade_id)}</p></div>
+            <div>
+              <p className="text-sm text-gray-500">Atende</p>
+              <p className="font-medium">{contrato.atende_todas ? "Todas as secretarias" : atendidas.map((a) => nomeDe(a.unidade_id)).join(", ") || nomeDe(contrato.unidade_id)}</p>
+            </div>
+            {atendidas.some((a) => a.limite_valor != null) && (
+              <div>
+                <p className="text-sm text-gray-500">Limite por secretaria</p>
+                <ul className="text-sm">{atendidas.filter((a) => a.limite_valor != null).map((a) => <li key={a.unidade_id}>{nomeDe(a.unidade_id)}: <b>{brl(Number(a.limite_valor))}</b></li>)}</ul>
+              </div>
+            )}
+          </>
+        )}
+        <Button variant="outline" size="sm" aria-label="Definir as secretarias do contrato" onClick={() => setAberto(true)}>{contrato.unidade_id ? "Alterar" : "Definir secretaria"}</Button>
+      </CardContent>
+
+      <Dialog open={aberto} onOpenChange={setAberto}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Secretarias do contrato</DialogTitle>
+            <DialogDescription>Quem é a dona, quem pode consumir e, se quiser, o limite de cada secretaria. Por enquanto é só registro: nada é bloqueado.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="ctr-dona">Secretaria dona *</Label>
+              <select id="ctr-dona" className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm" value={dona}
+                onChange={(e) => { const id = e.target.value; setDona(id); setModo(secretarias.find((s) => s.id === id)?.principal ? "TODAS" : "DONA") }}>
+                <option value="">Selecione...</option>
+                {secretarias.map((s) => <option key={s.id} value={s.id}>{s.sigla ? `${s.sigla} — ` : ""}{s.nome}{s.principal ? " (principal)" : ""}</option>)}
+              </select>
+            </div>
+            {dona && (
+              <>
+                <div className="space-y-2">
+                  <Label>Atende</Label>
+                  <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Quem o contrato atende">
+                    {MODOS.map((m) => (
+                      <button key={m.valor} type="button" role="radio" aria-checked={modo === m.valor} onClick={() => setModo(m.valor)}
+                        className={`rounded-lg border px-3 py-2 text-left text-sm ${modo === m.valor ? "border-blue-600 bg-blue-50" : "border-slate-200 hover:border-slate-300"}`}>
+                        <span className="font-semibold">{m.nome}</span><span className="block text-xs text-muted-foreground">{m.texto}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {modo === "LISTA" && (
+                  <div className="space-y-1">
+                    <Label>Quais secretarias, além da dona</Label>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1">
+                      {secretarias.filter((s) => s.id !== dona).map((s) => (
+                        <label key={s.id} className="flex items-center gap-2 text-sm">
+                          <input type="checkbox" checked={marcadas.has(s.id)} onChange={() => setMarcadas((m) => { const n = new Set(m); if (n.has(s.id)) n.delete(s.id); else n.add(s.id); return n })} />
+                          {s.sigla || s.nome}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <div className="space-y-2">
+                  <Label>Limite por secretaria (opcional)</Label>
+                  <p className="text-xs text-muted-foreground">O orçamento de cada uma dentro deste contrato de {brl(valor)}. Em branco = sem limite próprio.</p>
+                  <ul className="space-y-1">
+                    {linhas.map((s) => (
+                      <li key={s.id} className="flex items-center gap-3">
+                        <span className="w-28 shrink-0 truncate text-sm font-medium">{s.sigla || s.nome}</span>
+                        <Input inputMode="decimal" placeholder="Sem limite" aria-label={`Limite de ${s.sigla || s.nome}`} value={limites[s.id] ?? ""} onChange={(e) => setLimites({ ...limites, [s.id]: e.target.value })} />
+                      </li>
+                    ))}
+                  </ul>
+                  {somaLimites > 0 && <p className={`text-xs ${valor > 0 && somaLimites > valor + 0.005 ? "text-red-600" : "text-muted-foreground"}`}>Soma dos limites: {brl(somaLimites)}{valor > 0 && somaLimites > valor + 0.005 ? " — passa do valor do contrato" : ""}</p>}
+                </div>
+              </>
+            )}
+          </div>
+          <DialogFooter className="gap-2 sm:justify-between">
+            {contrato.unidade_id ? <Button variant="ghost" className="text-red-600" disabled={salvando} onClick={() => salvar(true)}>Remover secretaria</Button> : <span />}
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={() => setAberto(false)}>Cancelar</Button>
+              <Button onClick={() => salvar()} disabled={salvando || !dona || (valor > 0 && somaLimites > valor + 0.005)}>{salvando && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Salvar</Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </Card>
+  )
+}

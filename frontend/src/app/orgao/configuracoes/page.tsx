@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, useRef } from "react"
+import { SecretariasCard, useSecretarias } from "@/components/secretarias/SecretariasCard"
 import { useModulosOrgao, ModuloSistema } from "@/hooks/useModulosOrgao"
 import { useSearchParams, useRouter } from "next/navigation"
 import { toast } from "sonner"
@@ -58,6 +59,8 @@ interface Setor {
   nome: string
   /** Chefe do setor (opcional): avisado de todo processo que chega ao setor. */
   chefe_usuario_id?: string | null
+  /** Secretaria (unidade do órgão) a que o setor pertence. */
+  unidade_id?: string | null
 }
 
 /** MunicÃ­pio nÃ£o informado (vazio ou o "A definir" do cadastro) â€” sai nos documentos (local e data, autos). */
@@ -280,10 +283,11 @@ export default function ConfiguracoesPage() {
 
   // Setores
   const [setores, setSetores] = useState<Setor[]>([])
+  const { secretarias, carregando: carregandoSecretarias, recarregar: recarregarSecretarias } = useSecretarias(orgao.id)
   const [loadingSetores, setLoadingSetores] = useState(false)
   const [modalSetorOpen, setModalSetorOpen] = useState(false)
   const [editingSetor, setEditingSetor] = useState<Setor | null>(null)
-  const [formSetor, setFormSetor] = useState({ codigo: '', nome: '', chefe_usuario_id: '' })
+  const [formSetor, setFormSetor] = useState({ codigo: '', nome: '', chefe_usuario_id: '', unidade_id: '' })
   const [usuariosOrgao, setUsuariosOrgao] = useState<{ id: string; nome: string; ativo?: boolean }[]>([])
   const [savingSetor, setSavingSetor] = useState(false)
   const [savingOrgao, setSavingOrgao] = useState(false)
@@ -420,10 +424,10 @@ export default function ConfiguracoesPage() {
   const abrirModalSetor = (setor?: Setor) => {
     if (setor) {
       setEditingSetor(setor)
-      setFormSetor({ codigo: setor.codigo, nome: setor.nome, chefe_usuario_id: setor.chefe_usuario_id || '' })
+      setFormSetor({ codigo: setor.codigo, nome: setor.nome, chefe_usuario_id: setor.chefe_usuario_id || '', unidade_id: setor.unidade_id || '' })
     } else {
       setEditingSetor(null)
-      setFormSetor({ codigo: '', nome: '', chefe_usuario_id: '' })
+      setFormSetor({ codigo: '', nome: '', chefe_usuario_id: '', unidade_id: '' })
     }
     setModalSetorOpen(true)
   }
@@ -437,8 +441,8 @@ export default function ConfiguracoesPage() {
         : `${API_URL}/api/orgaos/${orgao.id}/setores`
       const chefe = formSetor.chefe_usuario_id || null
       const body = editingSetor
-        ? { codigo: formSetor.codigo, nome: formSetor.nome, chefe_usuario_id: chefe }
-        : { nome: formSetor.nome, ...(chefe ? { chefe_usuario_id: chefe } : {}) }
+        ? { codigo: formSetor.codigo, nome: formSetor.nome, chefe_usuario_id: chefe, unidade_id: formSetor.unidade_id || null }
+        : { nome: formSetor.nome, ...(chefe ? { chefe_usuario_id: chefe } : {}), ...(formSetor.unidade_id ? { unidade_id: formSetor.unidade_id } : {}) }
       const res = await authFetch(url, {
         method: editingSetor ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -626,7 +630,7 @@ export default function ConfiguracoesPage() {
             <Building2 className="h-4 w-4 mr-2" /> Dados do Orgao
           </TabsTrigger>
           <TabsTrigger value="setores">
-            <FolderTree className="h-4 w-4 mr-2" /> Setores
+            <FolderTree className="h-4 w-4 mr-2" /> Secretarias e setores
           </TabsTrigger>
           <TabsTrigger value="usuarios">
             <User className="h-4 w-4 mr-2" /> Usuarios
@@ -899,6 +903,8 @@ export default function ConfiguracoesPage() {
 
         <TabsContent value="setores" className="space-y-4">
 
+          {orgao.id && <SecretariasCard orgaoId={orgao.id} secretarias={secretarias} carregando={carregandoSecretarias} onMudou={recarregarSecretarias} />}
+
           <Card>
             <CardHeader>
               <div className="flex items-center justify-between">
@@ -929,6 +935,7 @@ export default function ConfiguracoesPage() {
                     <TableRow>
                       <TableHead>Código</TableHead>
                       <TableHead>Nome</TableHead>
+                      {secretarias.length > 0 && <TableHead>Secretaria</TableHead>}
                       <TableHead>Chefe</TableHead>
                       <TableHead className="w-24">Ações</TableHead>
                     </TableRow>
@@ -938,6 +945,7 @@ export default function ConfiguracoesPage() {
                       <TableRow key={s.id}>
                         <TableCell className="font-mono">{s.codigo}</TableCell>
                         <TableCell>{s.nome}</TableCell>
+                        {secretarias.length > 0 && <TableCell className="text-sm">{secretarias.find((u) => u.id === s.unidade_id)?.sigla || secretarias.find((u) => u.id === s.unidade_id)?.nome || '—'}</TableCell>}
                         <TableCell className="text-sm text-muted-foreground">
                           {s.chefe_usuario_id ? usuariosOrgao.find((u) => u.id === s.chefe_usuario_id)?.nome || '—' : '—'}
                         </TableCell>
@@ -982,6 +990,23 @@ export default function ConfiguracoesPage() {
                     placeholder="Ex: Departamento de Compras"
                   />
                 </div>
+                {secretarias.length > 0 && (
+                  <div className="space-y-2">
+                    <Label htmlFor="secretaria-setor">Secretaria</Label>
+                    <select
+                      id="secretaria-setor"
+                      className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
+                      value={formSetor.unidade_id}
+                      onChange={(e) => setFormSetor({ ...formSetor, unidade_id: e.target.value })}
+                    >
+                      <option value="">Sem secretaria (setor geral)</option>
+                      {secretarias.map((u) => (
+                        <option key={u.id} value={u.id}>{u.sigla ? `${u.sigla} — ` : ''}{u.nome}</option>
+                      ))}
+                    </select>
+                    <p className="text-xs text-muted-foreground">Os usuários do setor passam a ser desta secretaria.</p>
+                  </div>
+                )}
                 <div className="space-y-2">
                   <Label htmlFor="chefe-setor">Chefe do setor (opcional)</Label>
                   <select

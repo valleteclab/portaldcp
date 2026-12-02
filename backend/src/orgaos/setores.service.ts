@@ -62,6 +62,7 @@ export class SetoresService {
       codigo,
       nome: dto.nome,
       chefe_usuario_id: chefe,
+      unidade_id: await this.secretariaValida(orgaoId, dto.unidade_id),
     });
     return this.setorRepository.save(setor);
   }
@@ -84,8 +85,17 @@ export class SetoresService {
     if (dto.chefe_usuario_id !== undefined) {
       dto = { ...dto, chefe_usuario_id: await this.chefeValido(orgaoId, dto.chefe_usuario_id) };
     }
+    if (dto.unidade_id !== undefined) dto = { ...dto, unidade_id: await this.secretariaValida(orgaoId, dto.unidade_id) };
     Object.assign(setor, dto);
     return this.setorRepository.save(setor);
+  }
+
+  /** Secretaria do setor: unidade ativa do mesmo órgão (vazio/null → sem secretaria). */
+  private async secretariaValida(orgaoId: string, unidadeId: string | null | undefined): Promise<string | null> {
+    if (!unidadeId) return null;
+    const [u] = await this.setorRepository.manager.query(`SELECT id::text AS id FROM unidades_orgao WHERE id::text = $1 AND orgao_id::text = $2`, [unidadeId, orgaoId]);
+    if (!u) throw new HttpException('A secretaria informada não é deste órgão', HttpStatus.BAD_REQUEST);
+    return u.id;
   }
 
   /** Chefe do setor: usuário ATIVO do mesmo órgão (vazio/null → sem chefe). */
