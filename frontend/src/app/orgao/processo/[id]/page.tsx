@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { useParams } from "next/navigation"
+import { useParams, useRouter } from "next/navigation"
 import Link from "next/link"
 import {
   chamarProcessos,
@@ -46,6 +46,7 @@ import { haQuantoTempo, type Andamento } from "@/lib/fluxo/andamento"
 export default function TelaDoProcessoPage() {
   const params = useParams()
   const id = params.id as string
+  const router = useRouter()
 
   const [processo, setProcesso] = useState<ProcessoVisao | null>(null)
   const [tram, setTram] = useState<Tramitacao | null>(null)
@@ -54,6 +55,7 @@ export default function TelaDoProcessoPage() {
   const [autos, setAutos] = useState<Autos | null>(null)
   const [andamento, setAndamento] = useState<Andamento | null>(null)
   const [carregando, setCarregando] = useState(true)
+  const [andamentoLido, setAndamentoLido] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
   const [recebendo, setRecebendo] = useState(false)
   // Posse (tramitação) já foi lida nesta carga: só então a tela mostra os botões da etapa (evita "Abrir" virar "Receber")
@@ -70,7 +72,7 @@ export default function TelaDoProcessoPage() {
         const p = await chamarProcessos<ProcessoVisao>(`/${id}`, { padrao: "Não foi possível abrir o processo." })
         setProcesso(p)
         // Andamento é complemento: se falhar, a tela segue sem ele
-        chamarProcessos<Andamento>(`/${id}/andamento`).then(setAndamento).catch(() => setAndamento(null))
+        chamarProcessos<Andamento>(`/${id}/andamento`).then(setAndamento).catch(() => setAndamento(null)).finally(() => setAndamentoLido(true))
         if (temTramitacaoPropria(p.tipo)) {
           const [t, f, a] = await Promise.all([
             chamarProcessos<Tramitacao>(`/${id}/tramitacao`),
@@ -132,7 +134,19 @@ export default function TelaDoProcessoPage() {
     }
   }
 
-  if (carregando && !processo) {
+  // Uma tela por fase (02/12/2026): passada a fase interna, a tela de trabalho é a da contratação.
+  // Quem chega aqui é levado para lá; esta tela continua acessível com ?tramitacao=1.
+  const pedeTramitacao = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("tramitacao") === "1"
+  const vaiParaContratacao =
+    !!processo && andamentoLido && !pedeTramitacao && processo.tipo === "CONTRATACAO" && !!processo.referencia_id && processo.situacao !== "ENCERRADO" &&
+    !(andamento?.modo === "FLUXO" && !andamento.encerrado) && !!processo.etapa && (processo.etapa.tom === "externa" || processo.etapa.tom === "resultado")
+  // (suspenso, revogado ou cancelado fica aqui: a tela da contratação devolveria para cá um cancelado na fase interna)
+  const destinoContratacao = vaiParaContratacao ? `/orgao/processos/${processo!.referencia_id}` : null
+  useEffect(() => {
+    if (destinoContratacao && !carregando) router.replace(destinoContratacao)
+  }, [destinoContratacao, carregando, router])
+
+  if ((carregando && !processo) || (destinoContratacao && !carregando)) {
     return (
       <TemaProcesso>
         <p className={s.vazio} role="status">
@@ -250,10 +264,10 @@ export default function TelaDoProcessoPage() {
           <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: ".06em", color: "#1d4ed8", textTransform: "uppercase" }}>Fase atual</div>
           <h2 style={{ margin: "6px 0 8px", fontSize: 20 }}>{processo.etapa!.rotulo}</h2>
           <p style={{ margin: "0 0 14px", color: "#334155", maxWidth: 640 }}>
-            A fase interna deste processo está concluída. Resultado, homologação e contrato são atos da tela da licitação — não há setor para enviar.
+            A fase interna deste processo está concluída. Publicação, sessão, resultado e contrato ficam na tela da contratação; aqui está só a tramitação entre setores.
           </p>
           <Link href={`/orgao/processos/${processo.referencia_id}`} style={{ display: "inline-block", background: "#1d4ed8", color: "#fff", fontWeight: 600, padding: "10px 16px", borderRadius: 8 }}>
-            Abrir a licitação
+            Voltar para a contratação
           </Link>
         </section>
       ) : null}
