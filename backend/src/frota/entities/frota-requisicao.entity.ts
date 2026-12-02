@@ -40,6 +40,14 @@ export class FrotaRequisicao {
   @Column({ nullable: true })
   veiculo_modelo: string;
 
+  /**
+   * FROTA = veículo oficial, cadastrado na frota do órgão; AVULSO = veículo de
+   * fora do cadastro (particular, cedido, a serviço). Vazio nos pedidos antigos:
+   * vale a regra de `categoriaDoVeiculo` (com veículo vinculado é frota).
+   */
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  veiculo_categoria: 'FROTA' | 'AVULSO' | null;
+
   @Column({ nullable: true })
   veiculo_chassi: string;
 

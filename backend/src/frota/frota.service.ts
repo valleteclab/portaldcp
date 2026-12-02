@@ -538,6 +538,19 @@ export class FrotaService {
       }
     }
 
+    // Categoria do veículo (01/12/2026): FROTA exige veículo do cadastro; AVULSO é o
+    // de fora dele e não pode ser uma placa da frota. Sem o campo (app antigo), vale o que a placa mostrar.
+    const pedida = String(dados.veiculo_categoria ?? '').toUpperCase();
+    if (pedida === 'FROTA' && !dados.veiculo_id) {
+      throw new BadRequestException('Veículo não cadastrado na frota. Escolha um veículo da lista ou marque como avulso.');
+    }
+    if (pedida === 'AVULSO') {
+      if (dados.veiculo_id) throw new BadRequestException('Esta placa é de um veículo da frota. Escolha-o na lista de veículos.');
+      if (!String(dados.veiculo_placa ?? '').trim()) throw new BadRequestException('Informe a placa do veículo avulso.');
+      if (!String(dados.veiculo_modelo ?? '').trim()) throw new BadRequestException('Informe o modelo do veículo avulso.');
+    }
+    dados.veiculo_categoria = dados.veiculo_id ? 'FROTA' : 'AVULSO';
+
     // Solicitante com veículos vinculados só pede para eles: sem isto, a lista da
     // tela era só sugestão e qualquer placa digitada passava.
     if (dados.credencial_solicitante_id) {
@@ -547,7 +560,7 @@ export class FrotaService {
       });
       const vinculados = (cred?.veiculo_ids || []).filter(Boolean);
       if (vinculados.length > 0 && !vinculados.includes(dados.veiculo_id)) {
-        throw new BadRequestException('Este veículo não está vinculado ao seu acesso. Escolha um da lista ou fale com o gestor.');
+        throw new BadRequestException(dados.veiculo_id ? 'Este veículo não está vinculado ao seu acesso. Escolha um da lista ou fale com o gestor.' : 'O seu acesso só permite pedir para os veículos vinculados a ele; veículo avulso não é aceito. Fale com o gestor.');
       }
     }
 
