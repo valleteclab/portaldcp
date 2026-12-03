@@ -551,9 +551,9 @@ export default function RequisicoesPage() {
                 <Label>Posto e contrato</Label>
                 {contratosDoTipo.length > 1 ? (
                   <Select value={contratoEscolhido.id} onValueChange={v => setForm({ ...form, contrato_id: v })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectTrigger className="h-auto min-h-9 whitespace-normal text-left [&>span]:line-clamp-none"><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      {contratosDoTipo.map(c => <SelectItem key={c.id} value={c.id}>{c.posto} · contrato {c.numero} · saldo {fmtLitros(c.saldo, 0)}</SelectItem>)}
+                      {contratosDoTipo.map(c => <SelectItem key={c.id} value={c.id}>Contrato {c.numero} · saldo {fmtLitros(c.saldo, 0)} · {c.posto}</SelectItem>)}
                     </SelectContent>
                   </Select>
                 ) : (

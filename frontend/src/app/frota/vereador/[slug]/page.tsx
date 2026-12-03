@@ -681,11 +681,16 @@ export default function VereadorSlugPage() {
                   value={contratoEscolhido.id}
                   onChange={e => setContratoId(e.target.value)}
                 >
-                  {contratosDoTipo.map(c => <option key={c.id} value={c.id}>{c.posto} · contrato {c.numero}</option>)}
+                  {contratosDoTipo.map(c => <option key={c.id} value={c.id}>Contrato {c.numero} — {c.posto}</option>)}
                 </select>
-              ) : (
-                <p className="text-xs text-slate-500">Posto: <span className="font-medium text-slate-700">{contratoEscolhido.posto}</span> · contrato {contratoEscolhido.numero}</p>
-              )
+              ) : null
+            )}
+            {contratoEscolhido && (
+              <p className="text-xs text-slate-500 break-words">
+                Posto: <span className="font-medium text-slate-700">{contratoEscolhido.posto}</span><br />
+                Contrato {contratoEscolhido.numero} · saldo {Math.floor(contratoEscolhido.saldo).toLocaleString('pt-BR')} L
+                {contratosDoTipo.length > 1 ? ' · há mais de um contrato: escolha acima' : ''}
+              </p>
             )}
           </div>
 
