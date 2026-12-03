@@ -4,7 +4,7 @@
  * secretaria; o sistema escolhe o contrato pelo combustível; cada posto atende
  * todos os contratos do CNPJ dele. Caso real: Igarapé-Miri (11 contratos, 2 postos).
  */
-import { AppE2E, OrgaoFixture, criarApp, criarFornecedor, criarOrgao } from './support';
+import { AppE2E, OrgaoFixture, criarApp, criarFornecedor, criarOrgao, criarUsuarioOrgao } from './support';
 import { ModuloSistema } from '../src/orgaos/enums/modulos.enum';
 
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -143,5 +143,36 @@ describe('Frota: contratos por secretaria e posto por CNPJ', () => {
     expect(itens.map((i: any) => [i.descricao, Number(i.quantidade_consumida ?? 0)])).toEqual([['GASOLINA ADITIVADA', 0], ['ÓLEO DIESEL S500 COMUM', 4]]);
     const outro = await api().put(`/api/frota-pub/posto/confirmar/${daEducNaFilial.id}`).set(bearer(tok.matriz)).send({ quantidade_abastecida: 4, codigo_posto: daEducNaFilial.codigo });
     expect(outro.status).toBe(403);
+  });
+
+  it('no painel a secretaria vem do usuário; só quem tem acesso a todas escolhe', async () => {
+    const setor = async (nome: string, sigla: string) => (await api().post(`/api/orgaos/${O.id}/setores`).set(org()).send({ nome, unidade_id: U[sigla] }).expect(201)).body;
+    const daSaude = await criarUsuarioOrgao(ctx, O);
+    const daPrefeitura = await criarUsuarioOrgao(ctx, O);
+    await ctx.dataSource.query(`UPDATE usuarios SET setor_id = $2 WHERE id::text = $1`, [daSaude.id, (await setor('Transporte da Saúde', 'SEMSA')).id]);
+    await ctx.dataSource.query(`UPDATE usuarios SET setor_id = $2 WHERE id::text = $1`, [daPrefeitura.id, (await setor('Gabinete', 'PMI')).id]);
+    const corpo = (mais: Record<string, unknown>) => ({ solicitante_nome: 'Motorista', veiculo_placa: 'PAR1T23', veiculo_modelo: 'Hilux', quantidade_autorizada: 3, finalidade: 'Serviço', ...mais });
+
+    const minha = await api().get('/api/frota/minha-secretaria').set(bearer(daSaude.token)).expect(200);
+    expect(minha.body).toMatchObject({ todas: false, secretaria: { id: U.SEMSA, nome: 'SEMSA' } });
+    expect((await api().get('/api/frota/minha-secretaria').set(bearer(daPrefeitura.token))).body.todas).toBe(true);
+    expect((await api().get('/api/frota/minha-secretaria').set(org())).body.todas).toBe(true);
+
+    // usuário da Saúde: o pedido é da Saúde mesmo que mande a Educação no corpo
+    const tentou = await api().post('/api/frota/requisicoes').set(bearer(daSaude.token)).send(corpo({ tipo_combustivel: 'GASOLINA_COMUM', unidade_id: U.SEMED }));
+    expect(tentou.status).toBe(400);
+    expect(tentou.body.message).toMatch(/Nenhum contrato da sua secretaria tem gasolina comum/);
+    const dele = await api().post('/api/frota/requisicoes').set(bearer(daSaude.token)).send(corpo({ tipo_combustivel: 'DIESEL_S500', unidade_id: U.SEMED }));
+    expect(dele.status).toBe(201);
+    expect(dele.body).toMatchObject({ unidade_id: U.SEMSA, contrato_id: F.semsaMatriz });
+    // e só vê os combustíveis da secretaria dele, peça o que pedir
+    const vistos = await api().get(`/api/frota/combustiveis?unidade_id=${U.SEMED}`).set(bearer(daSaude.token)).expect(200);
+    expect(vistos.body.map((c: any) => c.classe)).toEqual(['DIESEL_S10_ADITIVADO', 'DIESEL_S500', 'GASOLINA_ADITIVADA']);
+
+    // quem tem acesso a todas (prefeitura, login do órgão) escolhe a secretaria
+    const escolheu = await api().post('/api/frota/requisicoes').set(bearer(daPrefeitura.token)).send(corpo({ tipo_combustivel: 'GASOLINA_COMUM', unidade_id: U.SEMED }));
+    expect(escolheu.body).toMatchObject({ unidade_id: U.SEMED, contrato_id: F.semedFilial });
+    const orgao = await api().post('/api/frota/requisicoes').set(org()).send(corpo({ tipo_combustivel: 'DIESEL_S10_ADITIVADO', unidade_id: U.SEMSA }));
+    expect(orgao.body).toMatchObject({ unidade_id: U.SEMSA, contrato_id: F.semsaFilial });
   });
 });

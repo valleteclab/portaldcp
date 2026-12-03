@@ -1,3 +1,4 @@
+import { secretariaDoUsuario } from '../almoxarifado/secretaria-requisicao';
 import { ContratoCandidato, ROTULO_COMBUSTIVEL, classeDoCombustivel, combustiveisDisponiveis, escolherContrato, indiceDoItem } from './combustivel';
 import { secretariaAtendida } from '../contratos/secretarias-contrato';
 import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
@@ -507,6 +508,10 @@ export class FrotaService {
     return linhas.map((l: any) => ({ ...l, fim: String(l.fim).slice(0, 10), itens: Array.isArray(l.itens) && l.itens.length ? l.itens : null }));
   }
 
+  secretariaDoUsuario(usuarioId: string | null) {
+    return secretariaDoUsuario(this.dataSource.manager, usuarioId);
+  }
+
   /** Combustíveis que a secretaria pode pedir hoje (para as telas de pedido). */
   async combustiveisDaSecretaria(orgaoId: string, unidadeId?: string | null) {
     return combustiveisDisponiveis(await this.contratosCandidatos(orgaoId), unidadeId ?? null);
@@ -527,7 +532,7 @@ export class FrotaService {
     return [...ids];
   }
 
-  async criarRequisicao(orgaoId: string, dados: any) {
+  async criarRequisicao(orgaoId: string, dados: any, ator: { usuarioId?: string | null } = {}) {
     // Litros: número de verdade e maior que zero. Pedido negativo somava ao
     // contrário na cota (aumentava o disponível) e zero virava autorização vazia.
     const litrosPedidos = litrosValidos(dados.quantidade_autorizada);
@@ -593,15 +598,21 @@ export class FrotaService {
       }
     }
 
-    // SECRETARIA DO PEDIDO: a do acesso do solicitante (fixa) ou a escolhida pelo gestor
+    // SECRETARIA DO PEDIDO: vem de quem pede — do acesso do solicitante ou do usuário do painel
     if (dados.credencial_solicitante_id) {
       const [cr] = await this.dataSource.query(`SELECT unidade_id::text AS unidade_id FROM frota_credenciais WHERE id::text = $1 AND orgao_id::text = $2`, [dados.credencial_solicitante_id, orgaoId]);
       dados.unidade_id = cr?.unidade_id ?? null; // quem pede só usa contrato da sua secretaria: não vale o que vier no corpo
-    } else if (dados.unidade_id) {
-      const [un] = await this.dataSource.query(`SELECT id::text AS id FROM unidades_orgao WHERE id::text = $1 AND orgao_id::text = $2`, [dados.unidade_id, orgaoId]);
-      if (!un) throw new BadRequestException('A secretaria informada não é deste órgão.');
     } else {
-      dados.unidade_id = null;
+      // Painel: a secretaria vem do usuário. Só quem tem acesso a todas escolhe.
+      const acesso = await secretariaDoUsuario(this.dataSource.manager, ator.usuarioId);
+      if (!acesso.todas) {
+        dados.unidade_id = acesso.secretaria!.id;
+      } else if (dados.unidade_id) {
+        const [un] = await this.dataSource.query(`SELECT id::text AS id FROM unidades_orgao WHERE id::text = $1 AND orgao_id::text = $2`, [dados.unidade_id, orgaoId]);
+        if (!un) throw new BadRequestException('A secretaria informada não é deste órgão.');
+      } else {
+        dados.unidade_id = null;
+      }
     }
 
     // CONTRATO: entre os vigentes, o que atende a secretaria e tem o combustível com saldo

@@ -85,6 +85,14 @@ export default function RequisicoesPage() {
   const orgaoId = typeof window === 'undefined' ? null : (() => { try { return JSON.parse(localStorage.getItem('orgao') || '{}').id || null } catch { return null } })()
   const { secretarias } = useSecretarias(orgaoId)
   const [combustiveis, setCombustiveis] = useState<CombustivelDisponivel[]>([])
+  // A secretaria vem do usuário: quem é de uma secretaria fica nela; só quem tem acesso a todas escolhe
+  const [acesso, setAcesso] = useState<{ todas: boolean; secretaria: { id: string; nome: string } | null }>({ todas: true, secretaria: null })
+  useEffect(() => {
+    authFetch(`${API_URL}/api/frota/minha-secretaria`).then(async (r) => { if (r.ok) setAcesso(await r.json()) }).catch(() => undefined)
+  }, [])
+  useEffect(() => {
+    if (modalOpen && !acesso.todas && acesso.secretaria) setForm((f) => (f.unidade_id === acesso.secretaria!.id ? f : { ...f, unidade_id: acesso.secretaria!.id }))
+  }, [modalOpen, acesso])
   useEffect(() => {
     if (!modalOpen) return
     authFetch(`${API_URL}/api/frota/combustiveis${form.unidade_id ? `?unidade_id=${form.unidade_id}` : ''}`)
@@ -498,7 +506,12 @@ export default function RequisicoesPage() {
                 </div>
               </>
             )}
-            {secretarias.length > 0 && (
+            {secretarias.length > 0 && !acesso.todas && acesso.secretaria && (
+              <div className="col-span-2 rounded-lg border bg-slate-50 px-3 py-2 text-sm">
+                Pedido da secretaria <b>{acesso.secretaria.nome}</b>, a sua. Ele usa os contratos de combustível dela (ou o geral da prefeitura).
+              </div>
+            )}
+            {secretarias.length > 0 && acesso.todas && (
               <div className="space-y-1.5 col-span-2">
                 <Label>Secretaria *</Label>
                 <Select value={form.unidade_id || undefined} onValueChange={v => setForm({ ...form, unidade_id: v })}>
@@ -507,7 +520,7 @@ export default function RequisicoesPage() {
                     {secretarias.map(u => <SelectItem key={u.id} value={u.id}>{u.sigla ? `${u.sigla} — ` : ''}{u.nome}</SelectItem>)}
                   </SelectContent>
                 </Select>
-                <p className="text-xs text-muted-foreground">O pedido usa só os contratos de combustível desta secretaria (ou o geral da prefeitura).</p>
+                <p className="text-xs text-muted-foreground">Você tem acesso a todas as secretarias: escolha de qual é este pedido.</p>
               </div>
             )}
             <div className="space-y-1.5">
