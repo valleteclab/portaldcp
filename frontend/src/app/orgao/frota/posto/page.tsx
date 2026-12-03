@@ -63,7 +63,7 @@ interface Dashboard {
   percentual_usado: number
   litros_restantes: number
   por_solicitante: { nome: string; litros: number; valor: number }[]
-  por_contrato?: { id: string; numero_contrato: string; posto: string; secretaria_sigla: string | null; secretaria_nome: string | null; litros: number; valor: number; abastecimentos: number; autorizados: number }[]
+  por_contrato?: { id: string; numero_contrato: string; posto: string; posto_cnpj?: string | null; secretaria_sigla: string | null; secretaria_nome: string | null; litros: number; valor: number; abastecimentos: number; autorizados: number }[]
   requisicoes: Requisicao[]
 }
 
@@ -249,7 +249,7 @@ export default function PainelPostoPage() {
           </h1>
           {variosContratos ? (
             <p className="text-sm text-gray-500 mt-0.5">
-              {d!.por_contrato!.length} contratos vigentes em {new Set(d!.por_contrato!.map(c => c.posto)).size} postos. Cada autorização vale só no posto do contrato dela.
+              {d!.por_contrato!.length} contratos vigentes em {new Set(d!.por_contrato!.map(c => c.posto_cnpj || c.posto)).size} postos. Cada autorização vale só no posto do contrato dela.
             </p>
           ) : d?.contrato ? (
             <p className="text-sm text-gray-500 mt-0.5">
