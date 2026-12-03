@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
-import { limiteDaSecretaria, secretariaAtendida } from '../contratos/secretarias-contrato';
+import { cotaDoItem, limiteDaSecretaria, secretariaAtendida } from '../contratos/secretarias-contrato';
 
 const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
@@ -41,29 +41,91 @@ export async function secretariaDoPedido(
 }
 
 /**
- * O contrato atende a secretaria do pedido e o pedido cabe no limite dela?
- * Contrato sem secretaria dona não é conferido (segue do órgão inteiro).
- * Conta no limite todo pedido que não foi negado nem cancelado.
+ * Quem pode pedir por qual secretaria. Usuário de uma secretaria só pede por
+ * ela. Pede por qualquer uma: o login do órgão, o administrador e quem é da
+ * secretaria principal (a prefeitura) ou não tem secretaria (setores gerais).
+ */
+async function podePedirPela(manager: EntityManager, usuarioId: string | null | undefined, secretariaId: string): Promise<{ pode: boolean; dele?: string }> {
+  if (!usuarioId) return { pode: true };
+  const [u] = await manager
+    .query(
+      `SELECT u.role::text AS role, s.unidade_id::text AS unidade_id, un.principal, COALESCE(NULLIF(un.sigla, ''), un.nome) AS nome
+         FROM usuarios u LEFT JOIN setores s ON s.id::text = u.setor_id::text LEFT JOIN unidades_orgao un ON un.id = s.unidade_id
+        WHERE u.id::text = $1`,
+      [usuarioId],
+    )
+    .catch(() => []);
+  if (!u || u.role === 'ADMIN' || !u.unidade_id || u.principal || u.unidade_id === secretariaId) return { pode: true };
+  return { pode: false, dele: u.nome };
+}
+
+const qtd = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 4 });
+
+/**
+ * O contrato atende a secretaria do pedido, o pedido cabe no limite dela e
+ * cada item cabe na quantidade que ela tem? Contrato sem secretaria dona não é
+ * conferido (segue do órgão inteiro). Conta todo pedido não negado nem cancelado.
  */
 export async function conferirSecretariaNoContrato(
   manager: EntityManager,
-  p: { contratoId: string; secretaria: { id: string; nome: string } | null; valor: number; excluirRequisicaoId?: string | null },
+  p: {
+    contratoId: string;
+    secretaria: { id: string; nome: string } | null;
+    valor: number;
+    usuarioId?: string | null;
+    itens?: Array<{ item_contrato_id?: string | null; quantidade: number; descricao?: string }>;
+    excluirRequisicaoId?: string | null;
+  },
 ): Promise<void> {
-  const [c] = await manager.query(`SELECT numero_contrato, unidade_id::text AS unidade_id, atende_todas, secretarias_atendidas FROM contratos WHERE id::text = $1`, [p.contratoId]);
+  const [c] = await manager.query(`SELECT numero_contrato, unidade_id::text AS unidade_id, atende_todas, secretarias_atendidas, secretarias_itens FROM contratos WHERE id::text = $1`, [p.contratoId]);
   if (!c?.unidade_id) return;
-  if (!secretariaAtendida(c, p.secretaria?.id)) {
-    throw new BadRequestException(
-      p.secretaria
-        ? `O contrato ${c.numero_contrato} não atende a secretaria ${p.secretaria.nome}.`
-        : `O contrato ${c.numero_contrato} é restrito a algumas secretarias e o pedido não tem secretaria. Escolha um setor ligado a uma secretaria.`,
-    );
+  // Contrato com secretarias: todo pedido é de uma secretaria (o "geral" é o da prefeitura, a principal)
+  if (!p.secretaria) {
+    throw new BadRequestException(`O contrato ${c.numero_contrato} é controlado por secretaria e o pedido não tem secretaria. Escolha um setor ligado a uma secretaria.`);
   }
-  const limite = limiteDaSecretaria(c, p.secretaria?.id);
-  if (limite === null || !p.secretaria) return;
+  if (!secretariaAtendida(c, p.secretaria.id)) {
+    throw new BadRequestException(`O contrato ${c.numero_contrato} não atende a secretaria ${p.secretaria.nome}.`);
+  }
+  const quem = await podePedirPela(manager, p.usuarioId, p.secretaria.id);
+  if (!quem.pode) {
+    throw new BadRequestException(`Você é da secretaria ${quem.dele} e não pode fazer pedido pela secretaria ${p.secretaria.nome}.`);
+  }
+
+  const fora = [p.contratoId, p.secretaria.id, p.excluirRequisicaoId ?? null];
+  // Quantidade por item (a distribuição do contrato entre as secretarias)
+  const porItem = new Map<string, { quantidade: number; descricao: string }>();
+  for (const i of p.itens ?? []) {
+    if (!i.item_contrato_id) continue;
+    const a = porItem.get(i.item_contrato_id) ?? { quantidade: 0, descricao: String(i.descricao ?? '') };
+    a.quantidade += Number(i.quantidade) || 0;
+    porItem.set(i.item_contrato_id, a);
+  }
+  for (const [itemId, pedido] of porItem) {
+    const cota = cotaDoItem(c.secretarias_itens, itemId, p.secretaria.id);
+    if (cota === null) continue;
+    const nome = pedido.descricao.slice(0, 60) || 'este item';
+    if (cota <= 0) {
+      throw new BadRequestException(`A secretaria ${p.secretaria.nome} não tem quantidade do item "${nome}" neste contrato. Só com remanejamento no contrato.`);
+    }
+    const [{ usado }] = await manager.query(
+      `SELECT COALESCE(SUM(i.quantidade_solicitada), 0) AS usado FROM itens_requisicao i JOIN requisicoes r ON r.id = i.requisicao_id
+        WHERE r.contrato_id::text = $1 AND r.unidade_id::text = $2 AND r.status::text NOT IN ('NEGADA', 'CANCELADA') AND ($3::text IS NULL OR r.id::text <> $3) AND i.item_contrato_id::text = $4`,
+      [...fora, itemId],
+    );
+    const resta = Math.round((cota - Number(usado)) * 10000) / 10000;
+    if (pedido.quantidade > resta + 0.00005) {
+      throw new BadRequestException(
+        `Item "${nome}": a secretaria ${p.secretaria.nome} tem ${qtd(cota)} neste contrato. Já pedido: ${qtd(Number(usado))}. Disponível: ${qtd(Math.max(0, resta))}. Este pedido: ${qtd(pedido.quantidade)}.`,
+      );
+    }
+  }
+
+  const limite = limiteDaSecretaria(c, p.secretaria.id);
+  if (limite === null) return;
   const [{ usado }] = await manager.query(
     `SELECT COALESCE(SUM(valor_total_estimado), 0) AS usado FROM requisicoes
       WHERE contrato_id::text = $1 AND unidade_id::text = $2 AND status::text NOT IN ('NEGADA', 'CANCELADA') AND ($3::text IS NULL OR id::text <> $3)`,
-    [p.contratoId, p.secretaria.id, p.excluirRequisicaoId ?? null],
+    fora,
   );
   const disponivel = Math.round((limite - Number(usado)) * 100) / 100;
   if (p.valor > disponivel + 0.005) {

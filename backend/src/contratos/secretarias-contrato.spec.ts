@@ -1,4 +1,4 @@
-import { ErroSecretarias, limiteDaSecretaria, normalizarSecretarias, secretariaAtendida, sugerirSecretaria } from './secretarias-contrato';
+import { ErroSecretarias, cotaDoItem, limiteDaSecretaria, normalizarCotasItens, normalizarSecretarias, secretariaAtendida, sugerirSecretaria } from './secretarias-contrato';
 
 const U = ['pmi', 'semsa', 'semed'];
 
@@ -44,5 +44,21 @@ describe('secretarias do contrato', () => {
     // duas siglas no número, ou nenhum sinal: não chuta
     expect(sugerirSecretaria({ numero: '005.1/2025-PMI/SEMED-INEX' }, unidades)).toBeNull();
     expect(sugerirSecretaria({ numero: '12/2026' }, unidades)).toBeNull();
+  });
+
+  it('quantidade por item: quem ficou sem quantidade num item distribuído não pede; item sem linha é livre', () => {
+    const itens = [{ id: 'note', quantidade_contratada: 60, descricao: 'Notebook' }, { id: 'monitor', quantidade_contratada: 40, descricao: 'Monitor' }, { id: 'mouse', quantidade_contratada: 100, descricao: 'Mouse' }];
+    const cotas = normalizarCotasItens(
+      [{ item_contrato_id: 'note', unidade_id: 'semsa', quantidade: 10 }, { item_contrato_id: 'note', unidade_id: 'semed', quantidade: '30' }, { item_contrato_id: 'note', unidade_id: 'pmi', quantidade: 20 },
+       { item_contrato_id: 'monitor', unidade_id: 'semsa', quantidade: 10 }, { item_contrato_id: 'monitor', unidade_id: 'semed', quantidade: 20 }, { item_contrato_id: 'monitor', unidade_id: 'pmi', quantidade: '' }],
+      U, itens);
+    expect(cotas).toHaveLength(5);
+    expect(cotaDoItem(cotas, 'note', 'semsa')).toBe(10);
+    expect(cotaDoItem(cotas, 'monitor', 'pmi')).toBe(0); // distribuído e a prefeitura ficou sem
+    expect(cotaDoItem(cotas, 'mouse', 'pmi')).toBeNull(); // não distribuído: livre
+    expect(() => normalizarCotasItens([{ item_contrato_id: 'note', unidade_id: 'semsa', quantidade: 40 }, { item_contrato_id: 'note', unidade_id: 'semed', quantidade: 30 }], U, itens)).toThrow(/passa do contratado/);
+    expect(() => normalizarCotasItens([{ item_contrato_id: 'note', unidade_id: 'outra', quantidade: 1 }], U, itens)).toThrow(/não atende/);
+    expect(() => normalizarCotasItens([{ item_contrato_id: 'x', unidade_id: 'semsa', quantidade: 1 }], U, itens)).toThrow(/não é deste contrato/);
+    expect(normalizarCotasItens([], U, itens)).toBeNull();
   });
 });

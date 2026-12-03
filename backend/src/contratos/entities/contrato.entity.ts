@@ -198,6 +198,10 @@ export class Contrato {
   @Column({ type: 'jsonb', nullable: true })
   secretarias_atendidas: Array<{ unidade_id: string; limite_valor: number | null }> | null;
 
+  /** Quantidade por item e por secretaria (a distribuição da ata). Ver `normalizarCotasItens`. */
+  @Column({ type: 'jsonb', nullable: true })
+  secretarias_itens: Array<{ item_contrato_id: string; unidade_id: string; quantidade: number }> | null;
+
   @Column({ type: 'date', nullable: true })
   data_renovacao_ciclo: Date; // data do ciclo mais recente; null = sem renovação de ciclo
 

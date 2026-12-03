@@ -15,6 +15,8 @@ export interface EntradaSecretarias {
   unidade_id?: string | null;
   atende?: ModoAtendimento;
   atendidas?: Array<{ unidade_id?: string; limite_valor?: number | string | null }>;
+  /** Quantidade por item e por secretaria (opcional). */
+  itens?: Array<{ item_contrato_id?: string; unidade_id?: string; quantidade?: number | string | null }>;
 }
 
 export interface SecretariasDoContrato {
@@ -53,6 +55,47 @@ export function normalizarSecretarias(entrada: EntradaSecretarias, unidadesDoOrg
   }
   const atendidas = [...lista].map(([unidade_id, limite_valor]) => ({ unidade_id, limite_valor }));
   return { unidade_id: dona, atende_todas: modo === 'TODAS', secretarias_atendidas: atendidas.length ? atendidas : null };
+}
+
+export interface CotaItem { item_contrato_id: string; unidade_id: string; quantidade: number }
+
+/**
+ * QUANTIDADE POR ITEM E POR SECRETARIA (a distribuição da ata). Item que tem
+ * quantidade para alguma secretaria é "distribuído": quem ficou sem quantidade
+ * nele não pede — só mexendo no contrato (remanejamento). Item sem linha nenhuma
+ * segue livre, limitado pelo saldo do contrato e pelo limite em valor.
+ */
+export function normalizarCotasItens(
+  entrada: Array<{ item_contrato_id?: string; unidade_id?: string; quantidade?: number | string | null }> | null | undefined,
+  secretarias: string[],
+  itens: Array<{ id: string; quantidade_contratada: number; descricao?: string }>,
+): CotaItem[] | null {
+  const validas = new Set(secretarias);
+  const porItem = new Map(itens.map((i) => [i.id, i]));
+  const cotas = new Map<string, CotaItem>();
+  for (const e of entrada ?? []) {
+    if (!e?.item_contrato_id || !e.unidade_id || e.quantidade === '' || e.quantidade == null) continue;
+    if (!porItem.has(e.item_contrato_id)) throw new ErroSecretarias('Há item na distribuição que não é deste contrato.');
+    if (!validas.has(e.unidade_id)) throw new ErroSecretarias('Há secretaria na distribuição que este contrato não atende.');
+    const q = Number(e.quantidade);
+    if (!(q >= 0)) throw new ErroSecretarias('A quantidade por secretaria deve ser maior ou igual a zero.');
+    cotas.set(`${e.item_contrato_id}|${e.unidade_id}`, { item_contrato_id: e.item_contrato_id, unidade_id: e.unidade_id, quantidade: Math.round(q * 10000) / 10000 });
+  }
+  const lista = [...cotas.values()];
+  for (const i of itens) {
+    const soma = lista.filter((c) => c.item_contrato_id === i.id).reduce((t, c) => t + c.quantidade, 0);
+    if (soma > Number(i.quantidade_contratada) + 0.00005) {
+      throw new ErroSecretarias(`A soma das quantidades do item "${String(i.descricao ?? '').slice(0, 60)}" (${soma}) passa do contratado (${Number(i.quantidade_contratada)}).`);
+    }
+  }
+  return lista.length ? lista : null;
+}
+
+/** Quantidade que a secretaria pode pedir do item: null = item não distribuído (livre); 0 = distribuído e ela ficou sem. */
+export function cotaDoItem(cotas: CotaItem[] | null | undefined, itemContratoId: string, unidadeId: string | null | undefined): number | null {
+  const doItem = (cotas ?? []).filter((c) => c.item_contrato_id === itemContratoId);
+  if (!doItem.length) return null;
+  return doItem.find((c) => c.unidade_id === unidadeId)?.quantidade ?? 0;
 }
 
 /** A secretaria pode consumir este contrato? Contrato sem dona é do órgão inteiro. */

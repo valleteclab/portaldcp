@@ -2,7 +2,7 @@
  * SECRETARIAS (etapa 1, sem trava): setor ligado à secretaria; contrato com
  * secretaria dona, quem atende e limite por secretaria.
  */
-import { AppE2E, OrgaoFixture, criarApp, criarFornecedor, criarOrgao } from './support';
+import { AppE2E, OrgaoFixture, criarApp, criarFornecedor, criarOrgao, criarUsuarioOrgao } from './support';
 import { ModuloSistema } from '../src/orgaos/enums/modulos.enum';
 
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -117,8 +117,61 @@ describe('Secretarias no setor e no contrato', () => {
     expect(negado.body.message).toMatch(/não atende a secretaria SEMSA/);
     const semSecretaria = await pedir(null, 1);
     expect(semSecretaria.status).toBe(400);
-    expect(semSecretaria.body.message).toMatch(/restrito a algumas secretarias/);
+    expect(semSecretaria.body.message).toMatch(/controlado por secretaria e o pedido não tem secretaria/);
     expect((await pedir(educacao, 1)).status).toBe(201);
+
+    // contrato geral também exige secretaria no pedido: o "geral" é o da prefeitura
+    await ctx.http().put(`/api/contratos/${contratoId}/secretarias`).set(bearer(A.token)).send({ unidade_id: U.PMI, atende: 'TODAS' }).expect(200);
+    expect((await pedir(null, 1)).status).toBe(400);
+
+    // QUANTIDADE POR ITEM: dos 100 litros, 40 para a Saúde e 5 para a Educação; a prefeitura ficou sem
+    await ctx.dataSource.query(`UPDATE requisicoes SET status = 'CANCELADA' WHERE contrato_id::text = $1`, [contratoId]);
+    await ctx.dataSource.query(`UPDATE itens_contrato SET saldo_disponivel = 100, quantidade_empenhada = 0 WHERE id::text = $1`, [itemId]); // o cancelamento direto no banco não devolve a reserva
+    const cotas = await ctx.http().put(`/api/contratos/${contratoId}/secretarias`).set(bearer(A.token)).send({
+      unidade_id: U.PMI, atende: 'TODAS',
+      itens: [{ item_contrato_id: itemId, unidade_id: U.SEMSA, quantidade: 40 }, { item_contrato_id: itemId, unidade_id: U.SEMED, quantidade: 5 }],
+    });
+    expect(cotas.status).toBe(200);
+    expect(cotas.body.secretarias_itens).toHaveLength(2);
+    expect((await pedir(saude, 30)).status).toBe(201);
+    const passou = await pedir(saude, 15);
+    expect(passou.status).toBe(400);
+    expect(passou.body.message).toMatch(/Item "Gasolina comum": a secretaria SEMSA tem 40 neste contrato\. Já pedido: 30\. Disponível: 10\. Este pedido: 15\./);
+    expect((await pedir(educacao, 5)).status).toBe(201);
+    const prefeitura = (await ctx.http().post(`/api/orgaos/${A.id}/setores`).set(bearer(A.token)).send({ nome: 'Gabinete', unidade_id: U.PMI }).expect(201)).body;
+    const zerado = await pedir(prefeitura, 1);
+    expect(zerado.status).toBe(400);
+    expect(zerado.body.message).toMatch(/A secretaria PMI não tem quantidade do item "Gasolina comum" neste contrato\. Só com remanejamento/);
+    // remanejamento: tira 10 da Saúde e passa para a prefeitura
+    await ctx.http().put(`/api/contratos/${contratoId}/secretarias`).set(bearer(A.token)).send({
+      unidade_id: U.PMI, atende: 'TODAS',
+      itens: [{ item_contrato_id: itemId, unidade_id: U.SEMSA, quantidade: 30 }, { item_contrato_id: itemId, unidade_id: U.SEMED, quantidade: 5 }, { item_contrato_id: itemId, unidade_id: U.PMI, quantidade: 10 }],
+    }).expect(200);
+    expect((await pedir(prefeitura, 1)).status).toBe(201);
+    // a soma por item não passa do contratado
+    const demais = await ctx.http().put(`/api/contratos/${contratoId}/secretarias`).set(bearer(A.token)).send({ unidade_id: U.PMI, atende: 'TODAS', itens: [{ item_contrato_id: itemId, unidade_id: U.SEMSA, quantidade: 70 }, { item_contrato_id: itemId, unidade_id: U.SEMED, quantidade: 40 }] });
+    expect(demais.status).toBe(400);
+    const consumo = await ctx.http().get(`/api/contratos/${contratoId}/secretarias/consumo`).set(bearer(A.token)).expect(200);
+    expect(consumo.body.itens.find((i: any) => i.unidade_id === U.SEMSA)).toMatchObject({ item_contrato_id: itemId, quantidade: 30 });
+
+    // QUEM PEDE POR QUEM: usuário da Saúde não pede pela Educação; o da prefeitura e o administrador pedem por qualquer uma
+    const daSaude = await criarUsuarioOrgao(ctx, A);
+    const daPrefeitura = await criarUsuarioOrgao(ctx, A);
+    await ctx.dataSource.query(`UPDATE usuarios SET setor_id = $2 WHERE id::text = $1`, [daSaude.id, saude.id]);
+    await ctx.dataSource.query(`UPDATE usuarios SET setor_id = $2 WHERE id::text = $1`, [daPrefeitura.id, prefeitura.id]);
+    const pedirComo = (token: string, s: { nome: string; codigo: string }) =>
+      ctx.http().post('/api/almoxarifado/requisicoes').set(bearer(token)).send({
+        contrato_id: contratoId, tipo: 'MATERIAL', setor_solicitante: s.nome, codigo_setor: s.codigo, justificativa: 'Teste',
+        itens: [{ item_contrato_id: itemId, numero_item: 1, descricao: 'Gasolina comum', unidade_medida: 'LITRO', quantidade_solicitada: 0, valor_unitario: 10 }].map((i) => ({ ...i, quantidade_solicitada: 0.5 })),
+      });
+    await ctx.dataSource.query(`UPDATE requisicoes SET status = 'CANCELADA' WHERE contrato_id::text = $1`, [contratoId]);
+    await ctx.dataSource.query(`UPDATE itens_contrato SET saldo_disponivel = 100, quantidade_empenhada = 0 WHERE id::text = $1`, [itemId]); // o cancelamento direto no banco não devolve a reserva
+    const alheio = await pedirComo(daSaude.token, educacao);
+    expect(alheio.status).toBe(400);
+    expect(alheio.body.message).toMatch(/Você é da secretaria SEMSA e não pode fazer pedido pela secretaria SEMED/);
+    expect((await pedirComo(daSaude.token, saude)).status).toBe(201);
+    expect((await pedirComo(daPrefeitura.token, educacao)).status).toBe(201);
+    expect((await pedir(educacao, 0.5)).status).toBe(201); // login do órgão
 
     // sem secretaria no contrato, tudo volta a ser do órgão inteiro
     await ctx.http().put(`/api/contratos/${contratoId}/secretarias`).set(bearer(A.token)).send({ unidade_id: null }).expect(200);

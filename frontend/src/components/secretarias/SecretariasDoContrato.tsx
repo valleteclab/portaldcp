@@ -18,7 +18,10 @@ import { useSecretarias } from "./SecretariasCard"
 
 type Modo = "TODAS" | "DONA" | "LISTA"
 interface Atendida { unidade_id: string; limite_valor: number | null }
-export interface ContratoComSecretarias { id: string; orgao_id?: string; valor_global?: number | string; unidade_id?: string | null; atende_todas?: boolean; secretarias_atendidas?: Atendida[] | null }
+interface CotaItem { item_contrato_id: string; unidade_id: string; quantidade: number }
+interface ItemDoContrato { id: string; descricao?: string; unidade_medida?: string; quantidade_contratada?: number | string }
+export interface ContratoComSecretarias { id: string; orgao_id?: string; valor_global?: number | string; unidade_id?: string | null; atende_todas?: boolean; secretarias_atendidas?: Atendida[] | null; secretarias_itens?: CotaItem[] | null; itens?: ItemDoContrato[] | null }
+const num = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits: 4 })
 
 const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })
 const MODOS: Array<{ valor: Modo; nome: string; texto: string }> = [
@@ -38,10 +41,16 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
 
   // Quanto cada secretaria já pediu neste contrato
   const [consumo, setConsumo] = useState<Array<{ unidade_id: string | null; pedidos: number; valor: number }>>([])
+  const [consumoItens, setConsumoItens] = useState<Array<{ item_contrato_id: string; unidade_id: string | null; quantidade: number }>>([])
+  const [cotas, setCotas] = useState<Record<string, string>>({})
+  const itens = contrato.itens ?? []
+  const cotasSalvas = contrato.secretarias_itens ?? []
   useEffect(() => {
-    if (!contrato.unidade_id) { setConsumo([]); return }
-    authFetch(`${API_URL}/api/contratos/${contrato.id}/secretarias/consumo`).then(async (r) => setConsumo(r.ok ? await r.json() : [])).catch(() => setConsumo([]))
-  }, [contrato.id, contrato.unidade_id, contrato.secretarias_atendidas])
+    if (!contrato.unidade_id) { setConsumo([]); setConsumoItens([]); return }
+    authFetch(`${API_URL}/api/contratos/${contrato.id}/secretarias/consumo`)
+      .then(async (r) => { const j = r.ok ? await r.json() : null; setConsumo(j?.valores ?? []); setConsumoItens(j?.itens ?? []) })
+      .catch(() => { setConsumo([]); setConsumoItens([]) })
+  }, [contrato.id, contrato.unidade_id, contrato.secretarias_atendidas, contrato.secretarias_itens])
   const pedidoDe = (id: string) => consumo.find((c) => c.unidade_id === id)?.valor ?? 0
 
   const nomeDe = (id?: string | null) => { const s = secretarias.find((x) => x.id === id); return s ? s.sigla || s.nome : "—" }
@@ -55,12 +64,16 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
     setModo(!d ? (secretarias.find((s) => s.principal) ? "TODAS" : "DONA") : contrato.atende_todas ? "TODAS" : atendidas.length > 1 ? "LISTA" : "DONA")
     setMarcadas(new Set(atendidas.map((a) => a.unidade_id)))
     setLimites(Object.fromEntries(atendidas.filter((a) => a.limite_valor != null).map((a) => [a.unidade_id, String(a.limite_valor)])))
+    setCotas(Object.fromEntries(cotasSalvas.map((c) => [`${c.item_contrato_id}|${c.unidade_id}`, String(c.quantidade)])))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aberto])
 
   // Quem aparece para receber limite: todas (contrato geral), a dona (só dela) ou as marcadas (lista)
   const linhas = useMemo(() => secretarias.filter((s) => (modo === "TODAS" ? true : modo === "DONA" ? s.id === dona : s.id === dona || marcadas.has(s.id))), [secretarias, modo, dona, marcadas])
   const somaLimites = linhas.reduce((t, s) => t + (Number(String(limites[s.id] ?? "").replace(",", ".")) || 0), 0)
+
+  const somaDoItem = (itemId: string) => linhas.reduce((t, s) => t + (Number(String(cotas[`${itemId}|${s.id}`] ?? "").replace(",", ".")) || 0), 0)
+  const itemEstoura = itens.some((i) => somaDoItem(i.id) > Number(i.quantidade_contratada ?? 0) + 0.00005)
 
   if (!secretarias.length) return null
 
@@ -70,6 +83,7 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
       const corpo = limpar ? { unidade_id: null } : {
         unidade_id: dona, atende: modo,
         atendidas: linhas.map((s) => ({ unidade_id: s.id, limite_valor: String(limites[s.id] ?? "").trim() ? Number(String(limites[s.id]).replace(",", ".")) : null })),
+        itens: itens.flatMap((i) => linhas.map((s) => ({ item_contrato_id: i.id, unidade_id: s.id, quantidade: String(cotas[`${i.id}|${s.id}`] ?? "").trim() ? Number(String(cotas[`${i.id}|${s.id}`]).replace(",", ".")) : null }))),
       }
       const r = await authFetch(`${API_URL}/api/contratos/${contrato.id}/secretarias`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) })
       if (!r.ok) throw new Error((await r.json().catch(() => null))?.message || "Não foi possível salvar.")
@@ -106,13 +120,29 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
                 </ul>
               </div>
             )}
+            {cotasSalvas.length > 0 && (
+              <div>
+                <p className="text-sm text-gray-500">Quantidade por item</p>
+                <ul className="space-y-1 text-sm">
+                  {itens.filter((i) => cotasSalvas.some((c) => c.item_contrato_id === i.id)).map((i) => (
+                    <li key={i.id}>
+                      <span className="font-medium">{String(i.descricao ?? "").slice(0, 40)}:</span>{" "}
+                      {cotasSalvas.filter((c) => c.item_contrato_id === i.id).map((c) => {
+                        const usado = consumoItens.find((x) => x.item_contrato_id === i.id && x.unidade_id === c.unidade_id)?.quantidade ?? 0
+                        return `${nomeDe(c.unidade_id)} ${num(usado)} de ${num(c.quantidade)}`
+                      }).join(" · ")}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </>
         )}
         <Button variant="outline" size="sm" aria-label="Definir as secretarias do contrato" onClick={() => setAberto(true)}>{contrato.unidade_id ? "Alterar" : "Definir secretaria"}</Button>
       </CardContent>
 
       <Dialog open={aberto} onOpenChange={setAberto}>
-        <DialogContent className="max-w-xl">
+        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Secretarias do contrato</DialogTitle>
             <DialogDescription>Quem é a dona, quem pode consumir e, se quiser, o limite de cada secretaria. O pedido de fornecimento confere as duas coisas: se o contrato atende a secretaria e se cabe no limite dela.</DialogDescription>
@@ -165,6 +195,41 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
                   </ul>
                   {somaLimites > 0 && <p className={`text-xs ${valor > 0 && somaLimites > valor + 0.005 ? "text-red-600" : "text-muted-foreground"}`}>Soma dos limites: {brl(somaLimites)}{valor > 0 && somaLimites > valor + 0.005 ? " — passa do valor do contrato" : ""}</p>}
                 </div>
+                {itens.length > 0 && (
+                  <div className="space-y-2">
+                    <Label>Quantidade por item (opcional)</Label>
+                    <p className="text-xs text-muted-foreground">Quando um item tem quantidade para alguma secretaria, quem ficou em branco nele não pede — só mudando aqui (remanejamento). Item todo em branco fica livre.</p>
+                    <div className="max-h-64 overflow-auto rounded border">
+                      <table className="w-full text-sm">
+                        <thead className="sticky top-0 bg-slate-50 text-xs">
+                          <tr>
+                            <th className="px-2 py-1 text-left font-semibold">Item</th>
+                            <th className="px-2 py-1 text-right font-semibold">Contratado</th>
+                            {linhas.map((s) => <th key={s.id} className="px-2 py-1 text-right font-semibold">{s.sigla || s.nome}</th>)}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {itens.map((i) => {
+                            const estoura = somaDoItem(i.id) > Number(i.quantidade_contratada ?? 0) + 0.00005
+                            return (
+                              <tr key={i.id} className="border-t">
+                                <td className="max-w-[180px] truncate px-2 py-1" title={i.descricao}>{i.descricao}</td>
+                                <td className={`whitespace-nowrap px-2 py-1 text-right ${estoura ? "font-semibold text-red-600" : ""}`}>{num(Number(i.quantidade_contratada ?? 0))}</td>
+                                {linhas.map((s) => (
+                                  <td key={s.id} className="px-1 py-1">
+                                    <input inputMode="decimal" aria-label={`${i.descricao} — ${s.sigla || s.nome}`} className="h-8 w-20 rounded border border-input px-2 text-right text-sm"
+                                      value={cotas[`${i.id}|${s.id}`] ?? ""} onChange={(e) => setCotas({ ...cotas, [`${i.id}|${s.id}`]: e.target.value })} />
+                                  </td>
+                                ))}
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                    {itemEstoura && <p className="text-xs text-red-600">Há item com soma maior que o contratado.</p>}
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -172,7 +237,7 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
             {contrato.unidade_id ? <Button variant="ghost" className="text-red-600" disabled={salvando} onClick={() => salvar(true)}>Remover secretaria</Button> : <span />}
             <div className="flex gap-2">
               <Button variant="outline" onClick={() => setAberto(false)}>Cancelar</Button>
-              <Button onClick={() => salvar()} disabled={salvando || !dona || (valor > 0 && somaLimites > valor + 0.005)}>{salvando && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Salvar</Button>
+              <Button onClick={() => salvar()} disabled={salvando || !dona || itemEstoura || (valor > 0 && somaLimites > valor + 0.005)}>{salvando && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Salvar</Button>
             </div>
           </DialogFooter>
         </DialogContent>

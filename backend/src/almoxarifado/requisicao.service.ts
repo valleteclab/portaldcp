@@ -664,7 +664,7 @@ ${ordem.usuario_autorizador_nome || 'Gestão de Contratos'}</p>`,
 
       // Secretaria do pedido: o contrato confere se a atende e se o pedido cabe no limite dela
       const secretariaOS = await secretariaDoPedido(this.requisicaoRepository.manager, { orgaoId, unidadeIdInformada: dto.unidade_id, codigoSetor: dto.codigo_setor, setorNome: dto.setor_solicitante, usuarioId });
-      if (dto.contrato_id) await conferirSecretariaNoContrato(this.requisicaoRepository.manager, { contratoId: dto.contrato_id, secretaria: secretariaOS, valor: Number(novaOS.valor_total_estimado) || 0 });
+      if (dto.contrato_id) await conferirSecretariaNoContrato(this.requisicaoRepository.manager, { contratoId: dto.contrato_id, secretaria: secretariaOS, valor: Number(novaOS.valor_total_estimado) || 0, usuarioId });
       novaOS.unidade_id = secretariaOS?.id ?? null;
       const osSalva = await this.requisicaoRepository.save(novaOS);
 
@@ -867,7 +867,7 @@ ${ordem.usuario_autorizador_nome || 'Gestão de Contratos'}</p>`,
 
       // Secretaria do pedido: o contrato confere se a atende e se o pedido cabe no limite dela
       const secretariaReq = await secretariaDoPedido(queryRunner.manager, { orgaoId, unidadeIdInformada: dto.unidade_id, codigoSetor: dto.codigo_setor, setorNome: dto.setor_solicitante, usuarioId });
-      if (dto.contrato_id) await conferirSecretariaNoContrato(queryRunner.manager, { contratoId: dto.contrato_id, secretaria: secretariaReq, valor: Number(novaRequisicao.valor_total_estimado) || 0 });
+      if (dto.contrato_id) await conferirSecretariaNoContrato(queryRunner.manager, { contratoId: dto.contrato_id, secretaria: secretariaReq, valor: Number(novaRequisicao.valor_total_estimado) || 0, usuarioId, itens: (dto.itens ?? []).map((i) => ({ item_contrato_id: i.item_contrato_id, quantidade: Number(i.quantidade_solicitada) || 0, descricao: i.descricao })) });
       novaRequisicao.unidade_id = secretariaReq?.id ?? null;
       const requisicaoSalva = await queryRunner.manager.save(novaRequisicao);
 
