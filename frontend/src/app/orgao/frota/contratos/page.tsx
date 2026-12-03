@@ -64,6 +64,8 @@ interface Contrato {
   valor_total_contrato?: number | null
   saldo_litros?: number | null
   saldo_valor?: number | null
+  secretaria_sigla?: string | null
+  secretaria_nome?: string | null
 }
 
 interface ItemContratoPrincipal {
@@ -87,6 +89,7 @@ interface ContratoPrincipal {
 
 const fmt = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v || 0)
 const fmtData = (d: string) => d ? d.split('T')[0].split('-').reverse().join('/') : '-'
+const fmtCnpj = (c: string) => { const d = (c || '').replace(/\D/g, ''); return d.length === 14 ? d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : c }
 const fmtPreco = (v: number) => Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 4, maximumFractionDigits: 4 })
 
 const vazio = {
@@ -311,111 +314,93 @@ export default function ContratosPage() {
         </Card>
       )}
 
-      <Card>
-        <CardContent className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Nº Contrato</TableHead>
-                <TableHead>Fornecedor</TableHead>
-                <TableHead>Itens (combustível / preço)</TableHead>
-                <TableHead className="text-right">Saldo Inicial</TableHead>
-                <TableHead className="text-right">Consumido</TableHead>
-                <TableHead className="text-right">Saldo Disponível</TableHead>
-                <TableHead>Vigência</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead></TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {contratos.length === 0 && (
-                <TableRow><TableCell colSpan={9} className="text-center py-10 text-gray-400">Nenhum contrato cadastrado</TableCell></TableRow>
-              )}
-              {contratos.map(c => (
-                <TableRow key={c.id} className={isAtivo(c) ? 'bg-green-50/40' : ''}>
-                  <TableCell className="font-semibold">{c.numero_contrato}</TableCell>
-                  <TableCell>
-                    <p className="font-medium">{c.fornecedor_nome}</p>
-                    {c.fornecedor_cnpj && <p className="text-xs text-gray-400">{c.fornecedor_cnpj}</p>}
-                  </TableCell>
-                  <TableCell className="text-sm">
-                    {(c.itens && c.itens.length > 0)
-                      ? <div className="space-y-0.5">
-                          {c.itens.map((item, i) => {
-                            const qtdContratada = Number(item.quantidade_contratada) || 0
-                            const qtdConsumida = Number(item.quantidade_consumida ?? 0) || 0
-                            const saldo = Math.max(0, qtdContratada - qtdConsumida)
-                            return (
-                              <div key={i} className="whitespace-nowrap">
-                                {item.descricao?.slice(0, 30)}{item.descricao?.length > 30 ? '…' : ''} — R$ {fmtPreco(item.preco_litro)}
-                                <span className="text-muted-foreground text-xs ml-1">({saldo.toLocaleString('pt-BR', { minimumFractionDigits: 3 })} L disp.)</span>
-                              </div>
-                            )
-                          })}
-                        </div>
-                      : <span className="font-mono">R$ {fmtPreco(c.preco_litro ?? 0)}</span>}
-                  </TableCell>
-                  {/* Saldo Inicial */}
-                  <TableCell className="text-right text-sm">
-                    {c.saldo_inicial_litros != null
-                      ? <div>
-                          <p className="font-semibold text-slate-700">{Number(c.saldo_inicial_litros).toLocaleString('pt-BR', { minimumFractionDigits: 3 })} L</p>
-                          {c.valor_total_contrato != null && <p className="text-xs text-slate-400">{fmt(c.valor_total_contrato)}</p>}
-                        </div>
-                      : <span className="text-slate-400 text-xs">
-                          {c.limite_litros_mensal ? `${Number(c.limite_litros_mensal).toLocaleString('pt-BR', { minimumFractionDigits: 0 })} L/mês` : '—'}
-                        </span>}
-                  </TableCell>
-                  {/* Consumido */}
-                  <TableCell className="text-right text-sm">
-                    {(c.litros_consumidos ?? 0) > 0
-                      ? <div>
-                          <p className="font-semibold text-orange-600">{Number(c.litros_consumidos).toLocaleString('pt-BR', { minimumFractionDigits: 3 })} L</p>
-                          <p className="text-xs text-slate-400">{fmt(c.valor_consumido ?? 0)}</p>
-                          {c.saldo_inicial_litros != null && c.saldo_inicial_litros > 0 && (
-                            <div className="mt-1 h-1.5 w-20 bg-slate-200 rounded-full overflow-hidden ml-auto">
-                              <div
-                                className={`h-full rounded-full ${(c.litros_consumidos! / c.saldo_inicial_litros) > 0.9 ? 'bg-red-500' : 'bg-orange-400'}`}
-                                style={{ width: `${Math.min(100, (Number(c.litros_consumidos ?? 0) / Number(c.saldo_inicial_litros)) * 100).toFixed(0)}%` }}
-                              />
-                            </div>
-                          )}
-                        </div>
-                      : <span className="text-slate-400">—</span>}
-                  </TableCell>
-                  {/* Saldo Disponível */}
-                  <TableCell className="text-right text-sm">
-                    {c.saldo_litros != null
-                      ? <div>
-                          <p className={`font-bold ${c.saldo_litros <= 0 ? 'text-red-600' : c.saldo_litros < (c.saldo_inicial_litros! * 0.1) ? 'text-amber-600' : 'text-green-700'}`}>
-                            {Number(c.saldo_litros).toLocaleString('pt-BR', { minimumFractionDigits: 3 })} L
-                          </p>
-                          {c.saldo_valor != null && <p className="text-xs text-slate-400">{fmt(c.saldo_valor)}</p>}
-                        </div>
-                      : <span className="text-slate-400">—</span>}
-                  </TableCell>
-                  <TableCell className="text-sm">
-                    {fmtData(c.data_inicio)} → {fmtData(c.data_fim)}
-                  </TableCell>
-                  <TableCell>
-                    {isAtivo(c)
-                      ? <Badge className="bg-green-100 text-green-800 border-green-300 flex items-center gap-1 w-fit"><CheckCircle className="w-3 h-3" />Vigente</Badge>
-                      : <Badge variant="secondary">{!c.ativo ? 'Inativo' : c.data_fim < hoje ? 'Vencido' : 'Futuro'}</Badge>}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex gap-1">
-                      <Button size="sm" variant="ghost" onClick={() => abrir(c)}><Pencil className="w-3.5 h-3.5" /></Button>
-                      <Button size="sm" variant="ghost" className="text-red-500" onClick={() => excluir(c.id, c.numero_contrato)}>
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
+      {contratos.length === 0 && (
+        <Card><CardContent className="py-10 text-center text-gray-400">Nenhum contrato cadastrado</CardContent></Card>
+      )}
+
+      <div className="space-y-4">
+        {contratos.map(c => {
+          const itens = c.itens || []
+          const litros = (v: number) => `${Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 })} L`
+          return (
+            <Card key={c.id} className={isAtivo(c) ? 'border-l-4 border-l-green-500' : 'border-l-4 border-l-slate-300'}>
+              <CardContent className="space-y-3 pt-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-base font-semibold break-words">Contrato {c.numero_contrato}</h2>
+                      {isAtivo(c)
+                        ? <Badge className="bg-green-100 text-green-800 border-green-300 flex items-center gap-1"><CheckCircle className="w-3 h-3" />Vigente</Badge>
+                        : <Badge variant="secondary">{!c.ativo ? 'Inativo' : c.data_fim < hoje ? 'Vencido' : 'Futuro'}</Badge>}
                     </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+                    <p className="text-sm">
+                      <span className="text-muted-foreground">Secretaria: </span>
+                      {c.secretaria_nome
+                        ? <span className="font-medium">{c.secretaria_sigla ? `${c.secretaria_sigla} — ` : ''}{c.secretaria_nome}</span>
+                        : <span className="text-amber-700">não definida</span>}
+                    </p>
+                    <p className="text-sm break-words">
+                      <span className="text-muted-foreground">Posto: </span>
+                      <span className="font-medium">{c.fornecedor_nome}</span>
+                      {c.fornecedor_cnpj && <span className="text-muted-foreground"> · CNPJ {fmtCnpj(c.fornecedor_cnpj)}</span>}
+                    </p>
+                    <p className="text-sm"><span className="text-muted-foreground">Vigência: </span>{fmtData(c.data_inicio)} a {fmtData(c.data_fim)}</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="outline" onClick={() => abrir(c)}><Pencil className="w-3.5 h-3.5 mr-1" />Editar</Button>
+                    <Button size="sm" variant="outline" className="text-red-600" onClick={() => excluir(c.id, c.numero_contrato)}><Trash2 className="w-3.5 h-3.5 mr-1" />Excluir</Button>
+                  </div>
+                </div>
+
+                {itens.length > 0 ? (
+                  <div className="overflow-x-auto rounded-md border">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Combustível</TableHead>
+                          <TableHead className="text-right">Preço do litro</TableHead>
+                          <TableHead className="text-right">Contratado</TableHead>
+                          <TableHead className="text-right">Consumido</TableHead>
+                          <TableHead className="text-right">Saldo</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {itens.map((item, i) => {
+                          const contratado = Number(item.quantidade_contratada) || 0
+                          const consumido = Number(item.quantidade_consumida ?? 0) || 0
+                          const saldo = Math.max(0, contratado - consumido)
+                          return (
+                            <TableRow key={i}>
+                              <TableCell className="whitespace-normal break-words">{item.descricao}</TableCell>
+                              <TableCell className="text-right whitespace-nowrap">R$ {fmtPreco(item.preco_litro)}</TableCell>
+                              <TableCell className="text-right whitespace-nowrap">{litros(contratado)}</TableCell>
+                              <TableCell className={`text-right whitespace-nowrap ${consumido > 0 ? 'text-orange-600 font-medium' : 'text-slate-400'}`}>{consumido > 0 ? litros(consumido) : '—'}</TableCell>
+                              <TableCell className={`text-right whitespace-nowrap font-semibold ${saldo <= 0 ? 'text-red-600' : saldo < contratado * 0.1 ? 'text-amber-600' : 'text-green-700'}`}>{litros(saldo)}</TableCell>
+                            </TableRow>
+                          )
+                        })}
+                      </TableBody>
+                    </Table>
+                  </div>
+                ) : (
+                  <p className="text-sm">
+                    <span className="text-muted-foreground">Preço do litro: </span><span className="font-mono">R$ {fmtPreco(c.preco_litro ?? 0)}</span>
+                    {c.limite_litros_mensal ? <span className="text-muted-foreground"> · limite de {litros(Number(c.limite_litros_mensal))} por mês</span> : null}
+                  </p>
+                )}
+
+                {c.saldo_inicial_litros != null && (
+                  <div className="flex flex-wrap gap-x-8 gap-y-1 text-sm">
+                    <span><span className="text-muted-foreground">Total contratado: </span><span className="font-medium">{litros(Number(c.saldo_inicial_litros))}</span>{c.valor_total_contrato != null && <span className="text-muted-foreground"> · {fmt(c.valor_total_contrato)}</span>}</span>
+                    <span><span className="text-muted-foreground">Consumido: </span><span className="font-medium">{litros(Number(c.litros_consumidos ?? 0))}</span><span className="text-muted-foreground"> · {fmt(c.valor_consumido ?? 0)}</span></span>
+                    {c.saldo_litros != null && <span><span className="text-muted-foreground">Saldo: </span><span className="font-semibold text-green-700">{litros(Number(c.saldo_litros))}</span>{c.saldo_valor != null && <span className="text-muted-foreground"> · {fmt(c.saldo_valor)}</span>}</span>}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )
+        })}
+      </div>
 
       {/* Modal: Novo/Editar manual */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>

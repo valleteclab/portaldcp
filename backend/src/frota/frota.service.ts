@@ -199,6 +199,7 @@ export class FrotaService {
       .getRawMany();
 
     const consumoMap = new Map(consumo.map(c => [c.contrato_id, c]));
+    const secretarias = await this.secretariasDosContratos(orgaoId);
 
     return contratos.map(c => {
       const cons = consumoMap.get(c.id);
@@ -216,6 +217,7 @@ export class FrotaService {
 
       return {
         ...c,
+        ...(secretarias.get(c.id) ?? { secretaria_sigla: null, secretaria_nome: null }),
         litros_consumidos,
         valor_consumido,
         saldo_inicial_litros,
@@ -224,6 +226,19 @@ export class FrotaService {
         saldo_valor: valor_total_contrato !== null ? valor_total_contrato - valor_consumido : null,
       };
     });
+  }
+
+  /** Secretaria dona de cada contrato de combustível (vem do contrato de origem). */
+  private async secretariasDosContratos(orgaoId: string) {
+    const linhas: Array<{ id: string; sigla: string | null; nome: string | null }> = await this.dataSource.query(
+      `SELECT f.id::text AS id, u.sigla, u.nome
+         FROM frota_contratos_abastecimento f
+         JOIN contratos c ON c.id::text = f.contrato_id::text
+         JOIN unidades_orgao u ON u.id::text = c.unidade_id::text
+        WHERE f.orgao_id::text = $1`,
+      [orgaoId],
+    );
+    return new Map(linhas.map((l) => [l.id, { secretaria_sigla: l.sigla, secretaria_nome: l.nome }]));
   }
 
   async obterContratoAtivo(orgaoId: string): Promise<FrotaContrato | null> {
@@ -1009,9 +1024,31 @@ export class FrotaService {
       .map(([nome, dados]) => ({ nome, ...dados }))
       .sort((a, b) => b.litros - a.litros);
 
+    // Resumo por contrato: com vários contratos vigentes não existe "o" contrato do mês.
+    const hoje = hojeBrasil();
+    const secretarias = await this.secretariasDosContratos(orgaoId);
+    const vigentes = (await this.contratoRepository.find({ where: { orgao_id: orgaoId, ativo: true }, order: { numero_contrato: 'ASC' } }))
+      .filter((c) => String(c.data_inicio).slice(0, 10) <= hoje && String(c.data_fim).slice(0, 10) >= hoje)
+      .filter((c) => !paraOPosto?.contratoIds || paraOPosto.contratoIds.includes(c.id));
+    const porContrato = vigentes.map((c) => {
+      const doContrato = requisicoes.filter((r) => r.contrato_id === c.id);
+      const feitas = doContrato.filter((r) => r.status === StatusRequisicaoFrota.ABASTECIDO);
+      return {
+        id: c.id,
+        numero_contrato: c.numero_contrato,
+        posto: c.fornecedor_nome,
+        ...(secretarias.get(c.id) ?? { secretaria_sigla: null, secretaria_nome: null }),
+        litros: feitas.reduce((s, r) => s + Number(r.quantidade_abastecida || 0), 0),
+        valor: feitas.reduce((s, r) => s + Number(r.valor_total || 0), 0),
+        abastecimentos: feitas.length,
+        autorizados: doContrato.filter((r) => r.status === StatusRequisicaoFrota.AUTORIZADO).length,
+      };
+    });
+
     return {
       mes: mesAtual,
       contrato: contratoAtivo,
+      por_contrato: porContrato,
       total_litros: totalLitros,
       total_valor: totalValor,
       total_autorizacoes_atendidas: abastecidas.length,
