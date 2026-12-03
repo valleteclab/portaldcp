@@ -1,5 +1,6 @@
 'use client'
 
+import { rotuloCombustivel } from '@/lib/frota/combustivel'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams } from 'next/navigation'
 import dynamic from 'next/dynamic'
@@ -425,7 +426,7 @@ export default function PostoPage() {
             </div>
             <div className="bg-slate-800/50 rounded-xl p-3">
               <p className="text-slate-400 text-xs">Combustível</p>
-              <p className="text-white font-medium">{reqVerificada.tipo_combustivel}</p>
+              <p className="text-white font-medium">{rotuloCombustivel(reqVerificada.tipo_combustivel)}</p>
             </div>
             <div className="bg-slate-800/50 rounded-xl p-3">
               <p className="text-slate-400 text-xs">Qtd. Autorizada</p>

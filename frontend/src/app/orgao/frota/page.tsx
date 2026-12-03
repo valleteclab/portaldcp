@@ -1,5 +1,6 @@
 'use client'
 
+import { rotuloCombustivel } from '@/lib/frota/combustivel'
 import { useState, useEffect, useCallback } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -489,7 +490,7 @@ export default function FrotaPage() {
                       <TableCell>{v.modelo} <span className="text-gray-400">({v.marca})</span></TableCell>
                       <TableCell>{v.ano}</TableCell>
                       <TableCell>{labelTipo[v.tipo] || v.tipo}</TableCell>
-                      <TableCell>{labelTipo[v.tipo_combustivel] || v.tipo_combustivel}</TableCell>
+                      <TableCell>{rotuloCombustivel(v.tipo_combustivel)}</TableCell>
                       <TableCell>{v.km_atual ? `${Number(v.km_atual).toLocaleString('pt-BR')} km` : '-'}</TableCell>
                       <TableCell>{v.responsavel || '-'}</TableCell>
                       <TableCell>
@@ -559,7 +560,7 @@ export default function FrotaPage() {
                     <TableRow key={a.id}>
                       <TableCell>{formatarData(a.data)}</TableCell>
                       <TableCell className="font-mono">{a.veiculo?.placa || '-'} <span className="text-gray-400 font-sans text-xs">{a.veiculo?.modelo}</span></TableCell>
-                      <TableCell><Badge variant="outline">{labelTipo[a.tipo_combustivel] || a.tipo_combustivel}</Badge></TableCell>
+                      <TableCell><Badge variant="outline">{rotuloCombustivel(a.tipo_combustivel)}</Badge></TableCell>
                       <TableCell>{Number(a.quantidade_litros).toLocaleString('pt-BR', { minimumFractionDigits: 3 })} L</TableCell>
                       <TableCell>{formatarMoeda(a.valor_litro)}</TableCell>
                       <TableCell className="font-semibold">{formatarMoeda(a.valor_total)}</TableCell>
@@ -620,7 +621,7 @@ export default function FrotaPage() {
                             {r.solicitante_cargo && <p className="text-xs text-gray-400">{r.solicitante_cargo}</p>}
                           </TableCell>
                           <TableCell className="font-mono font-semibold">{r.veiculo_placa}</TableCell>
-                          <TableCell><Badge variant="outline">{labelTipo[r.tipo_combustivel] || r.tipo_combustivel}</Badge></TableCell>
+                          <TableCell><Badge variant="outline">{rotuloCombustivel(r.tipo_combustivel)}</Badge></TableCell>
                           <TableCell className="text-right font-semibold text-orange-600">
                             {Number(r.quantidade_abastecida || 0).toLocaleString('pt-BR', { minimumFractionDigits: 3 })} L
                           </TableCell>

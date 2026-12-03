@@ -48,6 +48,10 @@ export class FrotaRequisicao {
   @Column({ type: 'varchar', length: 10, nullable: true })
   veiculo_categoria: 'FROTA' | 'AVULSO' | null;
 
+  /** Secretaria (unidade do órgão) do pedido: define quais contratos de combustível ele pode usar. */
+  @Column({ type: 'uuid', nullable: true })
+  unidade_id: string | null;
+
   @Column({ nullable: true })
   veiculo_chassi: string;
 

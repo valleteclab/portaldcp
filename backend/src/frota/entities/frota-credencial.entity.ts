@@ -75,6 +75,10 @@ export class FrotaCredencial {
   @Column({ nullable: true })
   contrato_id: string | null;
 
+  /** Secretaria (unidade do órgão) do solicitante: o pedido dele só usa contrato que atende esta secretaria. */
+  @Column({ type: 'uuid', nullable: true })
+  unidade_id: string | null;
+
   @Column({ default: true })
   ativo: boolean;
 

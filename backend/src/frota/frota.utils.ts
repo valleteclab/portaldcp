@@ -74,7 +74,7 @@ export function dadosDoPedidoDoSolicitante(body: any): Record<string, unknown> {
 
 /** Campos que o gestor pode corrigir num pedido ainda pendente. */
 export const CAMPOS_EDITAVEIS_REQUISICAO = [
-  'solicitante_nome', 'solicitante_cargo', 'veiculo_id', 'veiculo_placa', 'veiculo_modelo', 'veiculo_chassi',
+  'solicitante_nome', 'solicitante_cargo', 'unidade_id', 'veiculo_id', 'veiculo_placa', 'veiculo_modelo', 'veiculo_chassi',
   'veiculo_renavam', 'tipo_combustivel', 'quantidade_autorizada', 'finalidade', 'observacoes', 'km_hodometro',
 ] as const;
 

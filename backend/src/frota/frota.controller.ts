@@ -202,6 +202,12 @@ export class FrotaController {
     return this.frotaService.listarRequisicoes(this.getOrgaoId(req.user), mes, status);
   }
 
+  /** Combustíveis que a secretaria pode pedir hoje, somando os contratos que a atendem. */
+  @Get('combustiveis')
+  async combustiveis(@Req() req: { user: JwtPayload }, @Query('unidade_id') unidadeId?: string) {
+    return this.frotaService.combustiveisDaSecretaria(this.getOrgaoId(req.user), unidadeId || null);
+  }
+
   @Post('requisicoes')
   async criarRequisicao(@Req() req: { user: JwtPayload }, @Body() body: any) {
     return this.frotaService.criarRequisicao(this.getOrgaoId(req.user), body);

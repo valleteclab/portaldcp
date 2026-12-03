@@ -1,5 +1,6 @@
 'use client'
 
+import { useSecretarias } from "@/components/secretarias/SecretariasCard"
 import { useEffect, useState, useCallback } from 'react'
 import { getAuthToken } from '@/lib/api'
 import { confirmarAcao } from "@/components/DialogoGlobal"
@@ -20,6 +21,7 @@ interface Credencial {
   cota_extra_liberada_por?: string | null
   url_slug?: string
   contrato_id?: string | null
+  unidade_id?: string | null
   contrato?: { id: string; numero_contrato: string; fornecedor_nome: string } | null
   ativo: boolean
   ultimo_acesso?: string
@@ -104,6 +106,9 @@ export default function FrotaCredenciaisPage() {
   const [formSlug, setFormSlug] = useState('')
   const [formAtivo, setFormAtivo] = useState(true)
   const [formContratoId, setFormContratoId] = useState<string>('')
+  const [formUnidadeId, setFormUnidadeId] = useState<string>('')
+  const orgaoIdSec = typeof window === 'undefined' ? null : (() => { try { return JSON.parse(localStorage.getItem('orgao') || '{}').id || null } catch { return null } })()
+  const { secretarias } = useSecretarias(orgaoIdSec)
   const [contratos, setContratos] = useState<ContratoSimples[]>([])
 
   // Excluir
@@ -192,6 +197,7 @@ export default function FrotaCredenciaisPage() {
     setFormSlug(c.url_slug || '')
     setFormAtivo(c.ativo)
     setFormContratoId(c.contrato_id || '')
+    setFormUnidadeId(c.unidade_id || '')
     setErroModal('')
     if (c.tipo === 'POSTO') carregarContratos()
     setModalAberto(true)
@@ -239,6 +245,7 @@ export default function FrotaCredenciaisPage() {
       url_slug: formSlug.trim() || undefined,
       ativo: formAtivo,
       contrato_id: formContratoId || null,
+      unidade_id: formTipo === 'VEREADOR' ? formUnidadeId || null : undefined,
     }
     if (formSenha.trim()) body.senha = formSenha.trim()
 
@@ -776,6 +783,21 @@ export default function FrotaCredenciaisPage() {
                 </>
               )}
 
+              {formTipo === 'VEREADOR' && secretarias.length > 0 && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Secretaria</label>
+                  <select
+                    value={formUnidadeId}
+                    onChange={e => setFormUnidadeId(e.target.value)}
+                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="">— Sem secretaria —</option>
+                    {secretarias.map(u => <option key={u.id} value={u.id}>{u.sigla ? `${u.sigla} — ` : ''}{u.nome}</option>)}
+                  </select>
+                  <p className="text-xs text-gray-400 mt-1">O pedido deste solicitante só usa os contratos de combustível da secretaria dele (ou o geral da prefeitura).</p>
+                </div>
+              )}
+
               {formTipo === 'POSTO' && (
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Contrato de Abastecimento</label>
@@ -791,7 +813,7 @@ export default function FrotaCredenciaisPage() {
                       </option>
                     ))}
                   </select>
-                  <p className="text-xs text-gray-400 mt-1">Vincula o posto ao contrato de fornecimento de combustível.</p>
+                  <p className="text-xs text-gray-400 mt-1">Escolha um contrato deste posto. Ele passa a atender todos os contratos vigentes do mesmo CNPJ, de qualquer secretaria.</p>
                 </div>
               )}
 

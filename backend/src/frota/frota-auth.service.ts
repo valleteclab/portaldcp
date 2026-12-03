@@ -45,7 +45,7 @@ export class FrotaAuthService {
       order: { tipo: 'ASC', nome: 'ASC' },
       select: ['id', 'tipo', 'nome', 'codigo_acesso', 'solicitante_cargo',
                'cota_mensal_litros', 'veiculo_ids', 'url_slug', 'ativo', 'ultimo_acesso', 'created_at',
-               'contrato_id', 'telefone_whatsapp', 'cota_extra_litros', 'cota_extra_mes',
+               'contrato_id', 'unidade_id', 'telefone_whatsapp', 'cota_extra_litros', 'cota_extra_mes',
                'cota_extra_motivo', 'cota_extra_liberada_por', 'cota_extra_liberada_em'],
       relations: { contrato: true },
     });
@@ -90,6 +90,7 @@ export class FrotaAuthService {
       // O contrato escolhido no cadastro era ignorado: o posto nascia "sem
       // contrato vinculado" e só a edição gravava o vínculo.
       contrato_id: await this.contratoDoOrgao(dados.contrato_id, orgaoId),
+      unidade_id: await this.secretariaDoOrgao(dados.unidade_id, orgaoId),
     });
     return this.credencialRepo.save(credencial);
   }
@@ -113,12 +114,26 @@ export class FrotaAuthService {
     }
 
     if (dados.contrato_id !== undefined) dados.contrato_id = await this.contratoDoOrgao(dados.contrato_id, orgaoId);
+    if (dados.unidade_id !== undefined) dados.unidade_id = await this.secretariaDoOrgao(dados.unidade_id, orgaoId);
 
     Object.assign(credencial, dados);
     return this.credencialRepo.save(credencial);
   }
 
   /** Contrato de combustível a vincular: tem que ser do mesmo órgão (vazio = sem vínculo). */
+  /** Secretaria só entra se for do mesmo órgão (vazio → sem secretaria). */
+  private async secretariaDoOrgao(unidadeId: unknown, orgaoId: string): Promise<string | null> {
+    if (!unidadeId) return null;
+    const [u] = await this.credencialRepo.manager.query(`SELECT id::text AS id FROM unidades_orgao WHERE id::text = $1 AND orgao_id::text = $2`, [String(unidadeId), orgaoId]);
+    if (!u) throw new BadRequestException('A secretaria informada não é deste órgão.');
+    return u.id;
+  }
+
+  async secretariaDaCredencial(credencialId: string, orgaoId: string): Promise<string | null> {
+    const c = await this.credencialRepo.findOne({ where: { id: credencialId, orgao_id: orgaoId }, select: ['id', 'unidade_id'] });
+    return c?.unidade_id ?? null;
+  }
+
   private async contratoDoOrgao(contratoId: unknown, orgaoId: string): Promise<string | null> {
     if (!contratoId) return null;
     const r = await this.credencialRepo.manager.query(

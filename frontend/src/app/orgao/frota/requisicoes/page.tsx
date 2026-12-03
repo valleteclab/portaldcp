@@ -1,5 +1,6 @@
 'use client'
 
+import { useSecretarias } from "@/components/secretarias/SecretariasCard"
 import { useState, useEffect, useCallback } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -39,7 +40,8 @@ interface Requisicao {
 }
 
 const TIPOS_COMBUSTIVEL = ['GASOLINA', 'ETANOL', 'DIESEL', 'FLEX', 'GNV', 'ELETRICO']
-const LABEL_COMB: Record<string, string> = { GASOLINA: 'Gasolina', ETANOL: 'Etanol', DIESEL: 'Diesel', FLEX: 'Flex', GNV: 'GNV', ELETRICO: 'Elétrico' }
+const LABEL_COMB: Record<string, string> = { GASOLINA: 'Gasolina', ETANOL: 'Etanol', DIESEL: 'Diesel', FLEX: 'Flex', GNV: 'GNV', ELETRICO: 'Elétrico', GASOLINA_COMUM: 'Gasolina comum', GASOLINA_ADITIVADA: 'Gasolina aditivada', DIESEL_S10: 'Diesel S10', DIESEL_S10_ADITIVADO: 'Diesel S10 aditivado', DIESEL_S500: 'Diesel S500', ARLA: 'Arla 32' }
+interface CombustivelDisponivel { classe: string; rotulo: string; saldo: number; preco_litro: number }
 
 const fmt = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v || 0)
 const fmtLitros = (v: number, dec = 3) => `${Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: dec, maximumFractionDigits: dec })} L`
@@ -64,7 +66,7 @@ const statusBadge = (s: string) => {
 
 const vazio = {
   solicitante_nome: '', solicitante_cargo: '', veiculo_categoria: 'FROTA' as 'FROTA' | 'AVULSO', veiculo_id: '', veiculo_placa: '',
-  veiculo_modelo: '', tipo_combustivel: 'GASOLINA', quantidade_autorizada: '',
+  veiculo_modelo: '', tipo_combustivel: 'GASOLINA', unidade_id: '', quantidade_autorizada: '',
   finalidade: '', data_requisicao: new Date().toISOString().split('T')[0], observacoes: '',
 }
 
@@ -79,6 +81,21 @@ export default function RequisicoesPage() {
 
   const [modalOpen, setModalOpen] = useState(false)
   const [form, setForm] = useState(vazio)
+  // Secretarias: o pedido é de uma secretaria e só usa os contratos de combustível dela
+  const orgaoId = typeof window === 'undefined' ? null : (() => { try { return JSON.parse(localStorage.getItem('orgao') || '{}').id || null } catch { return null } })()
+  const { secretarias } = useSecretarias(orgaoId)
+  const [combustiveis, setCombustiveis] = useState<CombustivelDisponivel[]>([])
+  useEffect(() => {
+    if (!modalOpen) return
+    authFetch(`${API_URL}/api/frota/combustiveis${form.unidade_id ? `?unidade_id=${form.unidade_id}` : ''}`)
+      .then(async (r) => {
+        const lista: CombustivelDisponivel[] = r.ok ? await r.json() : []
+        setCombustiveis(lista)
+        // com contratos por combustível, o tipo passa a ser um dos que a secretaria tem
+        if (lista.length) setForm((f) => (lista.some((c) => c.classe === f.tipo_combustivel) ? f : { ...f, tipo_combustivel: lista[0].classe }))
+      })
+      .catch(() => setCombustiveis([]))
+  }, [modalOpen, form.unidade_id])
 
   const [modalNegar, setModalNegar] = useState(false)
   const [reqSelecionada, setReqSelecionada] = useState<Requisicao | null>(null)
@@ -143,6 +160,7 @@ export default function RequisicoesPage() {
         ...form,
         quantidade_autorizada: parseFloat(form.quantidade_autorizada as any) || 0,
         veiculo_id: form.veiculo_id || undefined,
+        unidade_id: form.unidade_id || undefined,
       }
       const res = await authFetch(`${API_URL}/api/frota/requisicoes`, { method: 'POST', body: JSON.stringify(payload) })
       if (!res.ok) {
@@ -480,25 +498,44 @@ export default function RequisicoesPage() {
                 </div>
               </>
             )}
+            {secretarias.length > 0 && (
+              <div className="space-y-1.5 col-span-2">
+                <Label>Secretaria *</Label>
+                <Select value={form.unidade_id || undefined} onValueChange={v => setForm({ ...form, unidade_id: v })}>
+                  <SelectTrigger><SelectValue placeholder="De qual secretaria é o pedido" /></SelectTrigger>
+                  <SelectContent>
+                    {secretarias.map(u => <SelectItem key={u.id} value={u.id}>{u.sigla ? `${u.sigla} — ` : ''}{u.nome}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">O pedido usa só os contratos de combustível desta secretaria (ou o geral da prefeitura).</p>
+              </div>
+            )}
             <div className="space-y-1.5">
               <Label>Tipo Combustível *</Label>
               <Select value={form.tipo_combustivel} onValueChange={v => setForm({ ...form, tipo_combustivel: v })}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {TIPOS_COMBUSTIVEL.map(t => <SelectItem key={t} value={t}>{LABEL_COMB[t] || t}</SelectItem>)}
+                  {combustiveis.length > 0
+                    ? combustiveis.map(c => <SelectItem key={c.classe} value={c.classe}>{c.rotulo}</SelectItem>)
+                    : TIPOS_COMBUSTIVEL.map(t => <SelectItem key={t} value={t}>{LABEL_COMB[t] || t}</SelectItem>)}
                 </SelectContent>
               </Select>
+              {secretarias.length > 0 && form.unidade_id && combustiveis.length === 0 && <p className="text-xs text-amber-700">Esta secretaria não tem contrato de combustível vigente.</p>}
             </div>
             <div className="space-y-1.5">
               <Label>Quantidade Autorizada (litros) *</Label>
               <Input type="number" step="0.001" min="0" placeholder="0,000"
                 value={form.quantidade_autorizada}
                 onChange={e => setForm({ ...form, quantidade_autorizada: e.target.value })} />
-              {getSaldoParaTipo(form.tipo_combustivel) !== null && (
-                <p className="text-xs text-muted-foreground">
-                  Saldo disponível: {fmtLitros(getSaldoParaTipo(form.tipo_combustivel)!, 3)} para {LABEL_COMB[form.tipo_combustivel] || form.tipo_combustivel}
-                </p>
-              )}
+              {(() => {
+                const doContrato = combustiveis.find(c => c.classe === form.tipo_combustivel)
+                const saldo = doContrato ? doContrato.saldo : getSaldoParaTipo(form.tipo_combustivel)
+                return saldo === null ? null : (
+                  <p className="text-xs text-muted-foreground">
+                    Saldo disponível: {fmtLitros(saldo, 3)} de {(LABEL_COMB[form.tipo_combustivel] || form.tipo_combustivel).toLowerCase()}{doContrato ? ' nos contratos da secretaria' : ''}
+                  </p>
+                )
+              })()}
             </div>
             <div className="space-y-1.5 col-span-2">
               <Label>Finalidade *</Label>
@@ -518,7 +555,7 @@ export default function RequisicoesPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setModalOpen(false)}>Cancelar</Button>
-            <Button onClick={salvar} disabled={actionLoading || !form.solicitante_nome || !form.veiculo_placa || (form.veiculo_categoria === 'AVULSO' && !form.veiculo_modelo.trim()) || !form.finalidade || !form.quantidade_autorizada}>
+            <Button onClick={salvar} disabled={actionLoading || !form.solicitante_nome || (secretarias.length > 0 && !form.unidade_id) || !form.veiculo_placa || (form.veiculo_categoria === 'AVULSO' && !form.veiculo_modelo.trim()) || !form.finalidade || !form.quantidade_autorizada}>
               {actionLoading && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
               Criar Requisição
             </Button>
