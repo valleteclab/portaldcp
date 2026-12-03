@@ -63,6 +63,7 @@ interface Dashboard {
   percentual_usado: number
   litros_restantes: number
   por_solicitante: { nome: string; litros: number; valor: number }[]
+  por_contrato?: { id: string; numero_contrato: string; posto: string; secretaria_sigla: string | null; secretaria_nome: string | null; litros: number; valor: number; abastecimentos: number; autorizados: number }[]
   requisicoes: Requisicao[]
 }
 
@@ -232,6 +233,7 @@ export default function PainelPostoPage() {
   )
 
   const d = dashboard
+  const variosContratos = (d?.por_contrato?.length || 0) > 1
   const percento = Math.min(d?.percentual_usado || 0, 100)
   const barColor = percento >= 90 ? 'bg-red-500' : percento >= 70 ? 'bg-orange-500' : 'bg-orange-400'
 
@@ -245,7 +247,11 @@ export default function PainelPostoPage() {
             <Fuel className="w-6 h-6 text-orange-500" />
             Painel do Posto — Controle de Abastecimento
           </h1>
-          {d?.contrato ? (
+          {variosContratos ? (
+            <p className="text-sm text-gray-500 mt-0.5">
+              {d!.por_contrato!.length} contratos vigentes em {new Set(d!.por_contrato!.map(c => c.posto)).size} postos. Cada autorização vale só no posto do contrato dela.
+            </p>
+          ) : d?.contrato ? (
             <p className="text-sm text-gray-500 mt-0.5">
               Contrato nº {d.contrato.numero_contrato} · {d.contrato.fornecedor_nome} · Validade: {d.contrato.data_fim?.split('T')[0].split('-').reverse().join('/')}
             </p>
@@ -257,7 +263,7 @@ export default function PainelPostoPage() {
           <Button variant="ghost" size="sm" onClick={() => carregarDashboard(true)} disabled={refreshing}>
             <RefreshCw className={`w-4 h-4 mr-1 ${refreshing ? 'animate-spin' : ''}`} />Atualizar
           </Button>
-          <Input type="month" className="w-36 text-sm" value={mes} onChange={e => setMes(e.target.value)} />
+          <Input type="month" className="w-48 text-sm" value={mes} onChange={e => setMes(e.target.value)} />
         </div>
       </div>
 
@@ -281,16 +287,26 @@ export default function PainelPostoPage() {
           <CardContent className="pt-4">
             <p className="text-xs text-gray-500 mb-1 flex items-center gap-1"><DollarSign className="w-3.5 h-3.5" />Valor Faturado ({d?.mes?.slice(5, 7) ? `${d.mes.slice(5, 7)}/${d.mes.slice(0, 4)}` : ''})</p>
             <p className="text-3xl font-bold">{fmt(d?.total_valor || 0)}</p>
-            {d?.preco_litro ? <p className="text-xs text-gray-400 mt-0.5">A preço de {fmt(d.preco_litro)}/L</p> : null}
+            {variosContratos ? <p className="text-xs text-gray-400 mt-0.5">Pelo preço de cada contrato</p> : d?.preco_litro ? <p className="text-xs text-gray-400 mt-0.5">A preço de {fmt(d.preco_litro)}/L</p> : null}
           </CardContent>
         </Card>
         <Card className="border-t-4 border-t-purple-400">
           <CardContent className="pt-4">
-            <p className="text-xs text-gray-500 mb-1 flex items-center gap-1"><Gauge className="w-3.5 h-3.5" />% do Contrato Usado</p>
-            <p className="text-3xl font-bold">{percento.toFixed(0)}%</p>
-            {d?.litros_restantes !== undefined && d.litros_restantes > 0
-              ? <p className="text-xs text-gray-400 mt-0.5">{fmtLitros(d.litros_restantes, 0)} restantes</p>
-              : <p className="text-xs text-gray-400 mt-0.5">—</p>}
+            {variosContratos ? (
+              <>
+                <p className="text-xs text-gray-500 mb-1 flex items-center gap-1"><Gauge className="w-3.5 h-3.5" />Aguardando abastecimento</p>
+                <p className="text-3xl font-bold">{d?.total_autorizacoes_pendentes || 0}</p>
+                <p className="text-xs text-gray-400 mt-0.5">Autorizações em aberto</p>
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-gray-500 mb-1 flex items-center gap-1"><Gauge className="w-3.5 h-3.5" />% do Contrato Usado</p>
+                <p className="text-3xl font-bold">{percento.toFixed(0)}%</p>
+                {d?.litros_restantes !== undefined && d.litros_restantes > 0
+                  ? <p className="text-xs text-gray-400 mt-0.5">{fmtLitros(d.litros_restantes, 0)} restantes</p>
+                  : <p className="text-xs text-gray-400 mt-0.5">—</p>}
+              </>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -386,11 +402,27 @@ export default function PainelPostoPage() {
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-sm flex items-center gap-2">
-                <FileText className="w-4 h-4" />Medição do Contrato
+                <FileText className="w-4 h-4" />{variosContratos ? 'Medição por contrato' : 'Medição do Contrato'}
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
-              {d?.contrato ? (
+              {variosContratos ? (
+                <div className="space-y-2">
+                  <p className="text-xs text-orange-600 font-semibold uppercase tracking-wide">Apurado em {d!.mes?.slice(5, 7)}/{d!.mes?.slice(0, 4)}</p>
+                  {d!.por_contrato!.filter(c => c.abastecimentos > 0 || c.autorizados > 0).length === 0 && (
+                    <p className="text-sm text-gray-400">Nenhum abastecimento neste mês.</p>
+                  )}
+                  {d!.por_contrato!.filter(c => c.abastecimentos > 0 || c.autorizados > 0).map(c => (
+                    <div key={c.id} className="rounded-lg bg-orange-50 p-3 text-sm">
+                      <p className="font-semibold break-words">Contrato {c.numero_contrato}</p>
+                      <p className="text-xs text-gray-600 break-words">{c.secretaria_nome ? `${c.secretaria_sigla || c.secretaria_nome} · ` : ''}{c.posto}</p>
+                      <p className="mt-1"><span className="font-bold">{fmt(c.valor)}</span> <span className="text-xs text-gray-500">· {fmtLitros(c.litros)} em {c.abastecimentos} abastecimento{c.abastecimentos === 1 ? '' : 's'}</span></p>
+                      {c.autorizados > 0 && <p className="text-xs text-amber-700">{c.autorizados} autorização{c.autorizados === 1 ? '' : 'ões'} aguardando abastecimento</p>}
+                    </div>
+                  ))}
+                  <p className="text-xs text-gray-500">{d!.por_contrato!.length} contratos vigentes. Aparecem aqui os que tiveram movimento no mês.</p>
+                </div>
+              ) : d?.contrato ? (
                 <div className="bg-orange-50 rounded-xl p-4 space-y-2">
                   <p className="text-xs text-orange-600 font-semibold uppercase tracking-wide">
                     VALOR APURADO — {d.mes?.slice(5, 7)}/{d.mes?.slice(0, 4)}
@@ -468,10 +500,10 @@ export default function PainelPostoPage() {
             </h3>
             <div className="flex gap-2 flex-wrap">
               <Input
-                placeholder="Buscar solicitante, código, placa..."
+                placeholder="Buscar por nome, código ou placa"
                 value={search}
                 onChange={e => { setSearch(e.target.value); setPagina(1) }}
-                className="w-52 text-sm"
+                className="w-64 text-sm"
               />
               <select
                 className="border rounded-md px-2 py-1.5 text-sm text-gray-700"
@@ -493,6 +525,7 @@ export default function PainelPostoPage() {
                 <TableHead>Solicitante</TableHead>
                 <TableHead>Placa</TableHead>
                 <TableHead>Combustível</TableHead>
+                <TableHead>Contrato e posto</TableHead>
                 <TableHead className="text-right">Litros</TableHead>
                 <TableHead className="text-right">Valor (R$)</TableHead>
                 <TableHead>Data / Hora</TableHead>
@@ -501,12 +534,12 @@ export default function PainelPostoPage() {
             </TableHeader>
             <TableBody>
               {paginaAtual.length === 0 && (
-                <TableRow><TableCell colSpan={8} className="text-center py-8 text-gray-400">Nenhum registro encontrado</TableCell></TableRow>
+                <TableRow><TableCell colSpan={9} className="text-center py-8 text-gray-400">Nenhum registro encontrado</TableCell></TableRow>
               )}
               {paginaAtual.map(r => (
                 <TableRow key={r.id}>
                   <TableCell>
-                    <p className="font-mono text-blue-600 font-medium text-sm">{r.codigo}</p>
+                    <p className="font-mono text-blue-600 font-medium text-sm whitespace-nowrap">{r.codigo}</p>
                     <p className="text-xs text-gray-400">{fmtData(r.data_requisicao)}</p>
                   </TableCell>
                   <TableCell>
@@ -522,6 +555,11 @@ export default function PainelPostoPage() {
                   </TableCell>
                   <TableCell className="font-mono font-semibold">{r.veiculo_placa}</TableCell>
                   <TableCell className="text-sm">{rotuloCombustivel(r.tipo_combustivel)}</TableCell>
+                  <TableCell className="text-sm whitespace-normal break-words">
+                    {r.contrato
+                      ? <><p className="font-medium">{r.contrato.numero_contrato}</p><p className="text-xs text-gray-500">{r.contrato.fornecedor_nome}</p></>
+                      : <span className="text-gray-400">—</span>}
+                  </TableCell>
                   <TableCell className="text-right font-semibold text-orange-600">
                     {r.status === 'ABASTECIDO'
                       ? fmtLitros(r.quantidade_abastecida || 0)
