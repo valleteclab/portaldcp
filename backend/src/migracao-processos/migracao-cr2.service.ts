@@ -12,6 +12,7 @@
  * do aditivo é acréscimo ou novo total — fica anotado no termo, para conferir.
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { camposDeSecretaria } from '../contratos/secretarias-contrato';
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
@@ -325,6 +326,7 @@ export class MigracaoCr2Service {
         fiscal_nome: c.fiscal ? c.fiscal.slice(0, 200) : null, numero_processo: lido?.numero_processo ? String(lido.numero_processo).slice(0, 100) : null,
         amparo_legal: lido?.amparo_legal ? String(lido.amparo_legal).slice(0, 250) : null,
         usuario_cadastro_nome: nomeDeQuem, liberado_por_nome: nomeDeQuem, liberado_em: new Date(),
+        ...(await camposDeSecretaria(this.ds, orgaoId, { numero: c.numero })),
         observacoes: `Importado do portal da transparência (CR2) em ${hojeBr().split('-').reverse().join('/')}.`,
       } as any) as unknown as Contrato,
     );

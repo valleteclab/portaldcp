@@ -16,4 +16,9 @@ export class UpdateSetorDto {
   @IsOptional()
   @IsUUID()
   chefe_usuario_id?: string | null;
+
+  /** Secretaria (unidade do órgão) do setor; `null` desfaz o vínculo. */
+  @IsOptional()
+  @IsUUID()
+  unidade_id?: string | null;
 }

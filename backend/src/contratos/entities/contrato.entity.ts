@@ -181,6 +181,27 @@ export class Contrato {
   @Column({ type: 'decimal', precision: 15, scale: 2, default: 0 })
   valor_executado_anterior: number;
 
+  /**
+   * SECRETARIAS (02/12/2026). `unidade_id` = a secretaria DONA do contrato
+   * (unidade do órgão). `atende_todas` = o contrato serve a todas as secretarias
+   * (regra do contrato no CNPJ da prefeitura); falso = só as de
+   * `secretarias_atendidas`. A lista também guarda o limite (orçamento) de cada
+   * secretaria, quando houver — vale mesmo no contrato que atende todas.
+   * Sem `unidade_id`, o contrato segue como antes: do órgão inteiro.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  unidade_id: string | null;
+
+  @Column({ type: 'boolean', default: true })
+  atende_todas: boolean;
+
+  @Column({ type: 'jsonb', nullable: true })
+  secretarias_atendidas: Array<{ unidade_id: string; limite_valor: number | null }> | null;
+
+  /** Quantidade por item e por secretaria (a distribuição da ata). Ver `normalizarCotasItens`. */
+  @Column({ type: 'jsonb', nullable: true })
+  secretarias_itens: Array<{ item_contrato_id: string; unidade_id: string; quantidade: number }> | null;
+
   @Column({ type: 'date', nullable: true })
   data_renovacao_ciclo: Date; // data do ciclo mais recente; null = sem renovação de ciclo
 

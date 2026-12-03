@@ -35,6 +35,13 @@ export class Setor {
   @Column({ type: 'uuid', nullable: true })
   chefe_usuario_id: string | null;
 
+  /**
+   * Secretaria (unidade do órgão) a que o setor pertence. O usuário herda a
+   * secretaria pelo setor dele. Vazio = setor geral do órgão.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  unidade_id: string | null;
+
   @CreateDateColumn()
   created_at: Date;
 

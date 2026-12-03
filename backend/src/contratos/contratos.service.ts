@@ -1,3 +1,4 @@
+import { CotaItem, EntradaSecretarias, ErroSecretarias, normalizarCotasItens, normalizarSecretarias } from './secretarias-contrato';
 import { Injectable, NotFoundException, BadRequestException, Logger, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between, LessThan, LessThanOrEqual, MoreThan, MoreThanOrEqual, In, Brackets, Not } from 'typeorm';
@@ -997,6 +998,64 @@ export class ContratosService implements OnModuleInit {
       where: numeros.map((n) => ({ numero_contrato: n, orgao_id: orgaoId })),
       select: ['id', 'numero_contrato'],
     });
+  }
+
+  /** Quanto cada secretaria já pediu neste contrato (pedidos não negados nem cancelados). */
+  async consumoPorSecretaria(id: string): Promise<{ valores: Array<{ unidade_id: string | null; pedidos: number; valor: number }>; itens: Array<{ item_contrato_id: string; unidade_id: string | null; quantidade: number }> }> {
+    const m = this.contratoRepository.manager;
+    const linhas = await m.query(
+      `SELECT unidade_id::text AS unidade_id, COUNT(*)::int AS pedidos, COALESCE(SUM(valor_total_estimado), 0) AS valor
+         FROM requisicoes WHERE contrato_id::text = $1 AND status::text NOT IN ('NEGADA', 'CANCELADA') GROUP BY unidade_id`,
+      [id],
+    );
+    const itens = await m.query(
+      `SELECT i.item_contrato_id::text AS item_contrato_id, r.unidade_id::text AS unidade_id, COALESCE(SUM(i.quantidade_solicitada), 0) AS quantidade
+         FROM itens_requisicao i JOIN requisicoes r ON r.id = i.requisicao_id
+        WHERE r.contrato_id::text = $1 AND r.status::text NOT IN ('NEGADA', 'CANCELADA') AND i.item_contrato_id IS NOT NULL
+        GROUP BY i.item_contrato_id, r.unidade_id`,
+      [id],
+    );
+    return {
+      valores: linhas.map((l: any) => ({ unidade_id: l.unidade_id, pedidos: Number(l.pedidos), valor: Math.round(Number(l.valor) * 100) / 100 })),
+      itens: itens.map((l: any) => ({ item_contrato_id: l.item_contrato_id, unidade_id: l.unidade_id, quantidade: Number(l.quantidade) })),
+    };
+  }
+
+  /** Secretaria dona do contrato, quem ele atende e o limite (orçamento) de cada secretaria. */
+  async definirSecretarias(id: string, entrada: EntradaSecretarias, usuarioId?: string, usuarioNome?: string): Promise<Contrato> {
+    const contrato = await this.findOne(id);
+    const unidades: Array<{ id: string }> = await this.contratoRepository.manager.query(`SELECT id::text AS id FROM unidades_orgao WHERE orgao_id::text = $1`, [contrato.orgao_id]);
+    let novo;
+    try {
+      novo = normalizarSecretarias(entrada, unidades.map((u) => u.id), Number(contrato.valor_global) || 0);
+    } catch (e) {
+      if (e instanceof ErroSecretarias) throw new BadRequestException(e.message);
+      throw e;
+    }
+    // Quantidade por item: só entre as secretarias que o contrato atende, sem passar do contratado
+    let cotas: CotaItem[] | null = null;
+    if (novo.unidade_id) {
+      const itens: Array<{ id: string; quantidade_contratada: string; descricao: string }> = await this.contratoRepository.manager.query(
+        `SELECT id::text AS id, quantidade_contratada, descricao FROM itens_contrato WHERE contrato_id::text = $1`, [id]);
+      const quem = novo.atende_todas ? unidades.map((u) => u.id) : (novo.secretarias_atendidas ?? []).map((a) => a.unidade_id);
+      try {
+        cotas = normalizarCotasItens(entrada.itens, quem, itens.map((i) => ({ id: i.id, quantidade_contratada: Number(i.quantidade_contratada), descricao: i.descricao })));
+      } catch (e) {
+        if (e instanceof ErroSecretarias) throw new BadRequestException(e.message);
+        throw e;
+      }
+    }
+    await this.contratoRepository.update(id, { ...novo, secretarias_itens: cotas } as any);
+    await this.registrarHistorico({
+      contrato_id: id,
+      tipo_acao: TipoAcaoContrato.EDITADO,
+      descricao: novo.unidade_id
+        ? `Secretarias do contrato definidas: ${novo.atende_todas ? 'atende todas as secretarias' : `atende ${novo.secretarias_atendidas?.length ?? 1} secretaria(s)`}${novo.secretarias_atendidas?.some((a) => a.limite_valor != null) ? ', com limite por secretaria' : ''}${cotas ? ', com quantidade por item' : ''}.`
+        : 'Secretaria do contrato removida: volta a ser do órgão inteiro.',
+      usuario_id: usuarioId,
+      usuario_nome: usuarioNome,
+    } as any);
+    return this.findOne(id);
   }
 
   async atualizar(id: string, dados: Partial<Contrato>, usuarioId?: string, usuarioNome?: string): Promise<Contrato> {

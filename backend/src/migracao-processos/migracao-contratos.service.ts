@@ -28,6 +28,7 @@ import { ResultadoService } from '../resultado/resultado.service';
 import { ANEXO_MAX_BYTES } from '../fase-interna/pecas-fase-interna.service';
 import { MigracaoContratoImportado } from './migracao-contrato.entity';
 import { MAX_IMPORTAR_POR_VEZ, MigracaoProcessosService } from './migracao-processos.service';
+import { camposDeSecretaria } from '../contratos/secretarias-contrato';
 import { ContratoPncp, PncpConsultaClient, TermoContratoPncp } from './pncp-consulta.client';
 import { ehZip, pdfsDoZip } from './ler-zip';
 import { ContratoExistente, Suspeita, contratoParecido } from './duplicidade';
@@ -404,6 +405,7 @@ export class MigracaoContratosService {
         usuario_cadastro_nome: nomeDeQuem,
         liberado_por_nome: nomeDeQuem,
         liberado_em: new Date(),
+        ...(await camposDeSecretaria(this.ds, orgaoId, { numero, unidade_nome: c.unidadeOrgao?.nomeUnidade })),
         observacoes: `Importado do PNCP (${c.numeroControlePNCP}) em ${hoje.split('-').reverse().join('/')}. ${linkContrato(ref.cnpj, ref.ano, ref.sequencial)}`,
       } as any) as unknown as Contrato,
     );
