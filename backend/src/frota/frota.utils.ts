@@ -61,6 +61,8 @@ export function dadosDoPedidoDoSolicitante(body: any): Record<string, unknown> {
   const km = Number(body?.km_hodometro);
   return {
     veiculo_id: texto(body?.veiculo_id, 40),
+    // o solicitante pode escolher o posto: o serviço confere se o contrato vale para a secretaria dele
+    contrato_id: texto(body?.contrato_id, 40),
     veiculo_placa: texto(body?.veiculo_placa, 12)?.toUpperCase(),
     veiculo_modelo: texto(body?.veiculo_modelo, 120),
     veiculo_categoria: body?.veiculo_categoria === 'AVULSO' || body?.veiculo_categoria === 'FROTA' ? body.veiculo_categoria : undefined,

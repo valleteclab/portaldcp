@@ -499,7 +499,7 @@ export class FrotaService {
   async contratosCandidatos(orgaoId: string): Promise<ContratoCandidato[]> {
     const hoje = hojeBrasil();
     const linhas = await this.dataSource.query(
-      `SELECT f.id::text AS id, f.numero_contrato AS numero, f.data_fim::text AS fim, f.itens, f.fornecedor_cnpj,
+      `SELECT f.id::text AS id, f.numero_contrato AS numero, f.data_fim::text AS fim, f.itens, f.fornecedor_cnpj, f.fornecedor_nome,
               c.unidade_id::text AS unidade_id, COALESCE(c.atende_todas, true) AS atende_todas, c.secretarias_atendidas
          FROM frota_contratos_abastecimento f LEFT JOIN contratos c ON c.id::text = f.contrato_id::text
         WHERE f.orgao_id::text = $1 AND f.ativo = true AND f.data_inicio <= $2 AND f.data_fim >= $2`,
@@ -618,13 +618,11 @@ export class FrotaService {
     // CONTRATO: entre os vigentes, o que atende a secretaria e tem o combustível com saldo
     const candidatos = await this.contratosCandidatos(orgaoId);
     const controlado = candidatos.some((c) => c.unidade_id || c.itens?.length);
-    if (dados.contrato_id) {
-      const escolhido = candidatos.find((c) => c.id === dados.contrato_id);
-      if (escolhido && !secretariaAtendida(escolhido, dados.unidade_id)) {
-        throw new BadRequestException(`O contrato ${escolhido.numero} não atende a secretaria deste pedido.`);
-      }
-    } else if (controlado) {
-      const r = escolherContrato(candidatos, { unidadeId: dados.unidade_id, combustivel: dados.tipo_combustivel, litros: Number(dados.quantidade_autorizada) || 0 });
+    // Sem contratos por secretaria/combustível, o solicitante não escolhe contrato (como sempre foi)
+    if (!controlado && dados.credencial_solicitante_id) dados.contrato_id = undefined;
+    if (controlado) {
+      // Com contrato escolhido (quem pede escolheu o posto), confere se ele vale para a secretaria e o combustível
+      const r = escolherContrato(candidatos, { unidadeId: dados.unidade_id, combustivel: dados.tipo_combustivel, litros: Number(dados.quantidade_autorizada) || 0, contratoId: dados.contrato_id || null });
       if (!r.contrato) {
         const nome = ROTULO_COMBUSTIVEL[classeDoCombustivel(dados.tipo_combustivel)] ?? String(dados.tipo_combustivel || 'este combustível');
         throw new BadRequestException(
@@ -632,11 +630,13 @@ export class FrotaService {
             ? (dados.unidade_id ? 'Não há contrato de combustível vigente que atenda a sua secretaria.' : 'Os contratos de combustível são por secretaria e o pedido não tem secretaria. Peça ao gestor para definir a secretaria do seu acesso.')
             : r.motivo === 'SEM_O_COMBUSTIVEL'
               ? `Nenhum contrato da sua secretaria tem ${nome.toLowerCase()}.`
-              : `Saldo insuficiente de ${nome.toLowerCase()} nos contratos da sua secretaria. Maior saldo disponível: ${(r.maiorSaldo ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 })} L.`,
+              : r.motivo === 'CONTRATO_NAO_VALE'
+                ? `O contrato escolhido não vale para a sua secretaria em ${nome.toLowerCase()}.`
+                : `Saldo insuficiente de ${nome.toLowerCase()} no contrato da sua secretaria. Disponível: ${(r.maiorSaldo ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 })} L.`,
         );
       }
       dados.contrato_id = r.contrato.id;
-    } else {
+    } else if (!dados.contrato_id) {
       // Órgão de contrato único, sem itens nem secretaria: o contrato ativo, como sempre foi
       const contratoAtivo = await this.obterContratoAtivo(orgaoId);
       if (contratoAtivo) dados.contrato_id = contratoAtivo.id;

@@ -34,18 +34,32 @@ describe('frota: combustível e escolha do contrato', () => {
     { id: 'semed-filial', numero: '017.25-SEMED', fim: '2027-08-26', unidade_id: 'semed', atende_todas: false, secretarias_atendidas: [{ unidade_id: 'semed', limite_valor: null }], itens: [item('GASOLINA COMUM', 60)] },
   ];
 
-  it('quem pede só usa contrato da sua secretaria (ou o geral da prefeitura)', () => {
-    // a Saúde tem contrato próprio de gasolina aditivada: é ele, não o geral
+  it('a preferência é o contrato próprio da secretaria, sem somar com o geral', () => {
+    // a Saúde tem contrato próprio de gasolina aditivada: é ele
     expect(escolherContrato(C, { unidadeId: 'semsa', combustivel: 'GASOLINA_ADITIVADA', litros: 5 }).contrato?.id).toBe('semsa-matriz');
-    // o próprio não tem saldo para 20 L (restam 5): vai para o geral da prefeitura
-    expect(escolherContrato(C, { unidadeId: 'semsa', combustivel: 'GASOLINA_ADITIVADA', litros: 20 }).contrato?.id).toBe('pmi-matriz');
+    // o próprio só tem 5 L: 20 L NÃO vão para o geral da prefeitura — falta saldo
+    expect(escolherContrato(C, { unidadeId: 'semsa', combustivel: 'GASOLINA_ADITIVADA', litros: 20 })).toMatchObject({ contrato: null, motivo: 'SEM_SALDO', maiorSaldo: 5 });
+    // diesel S10 aditivado a Saúde não tem próprio: aí usa o geral
+    expect(escolherContrato(C, { unidadeId: 'semsa', combustivel: 'DIESEL_S10_ADITIVADO', litros: 20 }).contrato?.id).toBe('pmi-filial');
     // gasolina comum só existe no contrato da Educação: a Saúde não alcança
     expect(escolherContrato(C, { unidadeId: 'semsa', combustivel: 'GASOLINA_COMUM', litros: 5 })).toMatchObject({ contrato: null, motivo: 'SEM_O_COMBUSTIVEL' });
     expect(escolherContrato(C, { unidadeId: 'semed', combustivel: 'GASOLINA_COMUM', litros: 5 }).contrato?.id).toBe('semed-filial');
-    // sem saldo em nenhum
     expect(escolherContrato(C, { unidadeId: 'semed', combustivel: 'GASOLINA_COMUM', litros: 500 })).toMatchObject({ contrato: null, motivo: 'SEM_SALDO', maiorSaldo: 60 });
-    // secretaria sem contrato nenhum (se não houvesse o geral)
     expect(escolherContrato(C.filter((c) => !c.atende_todas), { unidadeId: 'secult', combustivel: 'GASOLINA', litros: 1 })).toMatchObject({ contrato: null, motivo: 'SEM_CONTRATO_DA_SECRETARIA' });
+  });
+
+  it('quem escolhe o posto escolhe entre os contratos que valem para a secretaria', () => {
+    const dois: ContratoCandidato[] = [...C, { id: 'semsa-matriz-2', numero: '093-SEMSA', fim: '2026-12-31', unidade_id: 'semsa', atende_todas: false, secretarias_atendidas: [{ unidade_id: 'semsa', limite_valor: null }], fornecedor_nome: 'Posto Matriz', itens: [item('GASOLINA ADITIVADA', 75)] }];
+    // sem escolher: o que vence primeiro
+    expect(escolherContrato(dois, { unidadeId: 'semsa', combustivel: 'GASOLINA_ADITIVADA', litros: 5 }).contrato?.id).toBe('semsa-matriz-2');
+    // escolhendo o outro contrato próprio: vale
+    expect(escolherContrato(dois, { unidadeId: 'semsa', combustivel: 'GASOLINA_ADITIVADA', litros: 5, contratoId: 'semsa-matriz' }).contrato?.id).toBe('semsa-matriz');
+    // o geral e o de outra secretaria não valem para quem tem próprio
+    expect(escolherContrato(dois, { unidadeId: 'semsa', combustivel: 'GASOLINA_ADITIVADA', litros: 5, contratoId: 'pmi-matriz' })).toMatchObject({ contrato: null, motivo: 'CONTRATO_NAO_VALE' });
+    expect(escolherContrato(dois, { unidadeId: 'semsa', combustivel: 'GASOLINA_COMUM', litros: 5, contratoId: 'semed-filial' })).toMatchObject({ contrato: null });
+    const op = combustiveisDisponiveis(dois, 'semsa').find((o) => o.classe === 'GASOLINA_ADITIVADA')!;
+    expect(op.contratos.map((c) => [c.numero, c.saldo, c.proprio])).toEqual([['093-SEMSA', 75, true], ['044-SEMSA', 5, true]]);
+    expect(op.saldo).toBe(75); // o do contrato preferido, não a soma
   });
 
   it('órgão sem secretarias e contrato sem itens seguem como antes', () => {
@@ -53,8 +67,12 @@ describe('frota: combustível e escolha do contrato', () => {
     expect(escolherContrato(antigos, { unidadeId: null, combustivel: 'GASOLINA', litros: 999 }).contrato?.id).toBe('unico');
   });
 
-  it('lista os combustíveis que a secretaria pode pedir, com o saldo somado', () => {
-    expect(combustiveisDisponiveis(C, 'semsa').map((c) => [c.classe, c.saldo])).toEqual([['DIESEL_S10_ADITIVADO', 100], ['DIESEL_S500', 80], ['GASOLINA_ADITIVADA', 105]]);
+  it('lista os combustíveis da secretaria com o saldo do contrato dela, sem somar o geral', () => {
+    expect(combustiveisDisponiveis(C, 'semsa').map((c) => [c.classe, c.saldo, c.contratos.map((k) => k.numero)])).toEqual([
+      ['DIESEL_S10_ADITIVADO', 100, ['017.18-PMI']], // não tem próprio: o geral
+      ['DIESEL_S500', 80, ['044-SEMSA']],
+      ['GASOLINA_ADITIVADA', 5, ['044-SEMSA']], // tem próprio: só ele (5 L), sem os 100 do geral
+    ]);
     expect(combustiveisDisponiveis(C, 'semed').map((c) => c.classe)).toEqual(['DIESEL_S10_ADITIVADO', 'GASOLINA_ADITIVADA', 'GASOLINA_COMUM']);
   });
 });

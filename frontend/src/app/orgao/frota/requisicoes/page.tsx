@@ -41,7 +41,8 @@ interface Requisicao {
 
 const TIPOS_COMBUSTIVEL = ['GASOLINA', 'ETANOL', 'DIESEL', 'FLEX', 'GNV', 'ELETRICO']
 const LABEL_COMB: Record<string, string> = { GASOLINA: 'Gasolina', ETANOL: 'Etanol', DIESEL: 'Diesel', FLEX: 'Flex', GNV: 'GNV', ELETRICO: 'Elétrico', GASOLINA_COMUM: 'Gasolina comum', GASOLINA_ADITIVADA: 'Gasolina aditivada', DIESEL_S10: 'Diesel S10', DIESEL_S10_ADITIVADO: 'Diesel S10 aditivado', DIESEL_S500: 'Diesel S500', ARLA: 'Arla 32' }
-interface CombustivelDisponivel { classe: string; rotulo: string; saldo: number; preco_litro: number }
+interface ContratoDoCombustivel { id: string; numero: string; posto: string; saldo: number; preco_litro: number; proprio: boolean }
+interface CombustivelDisponivel { classe: string; rotulo: string; saldo: number; preco_litro: number; contratos?: ContratoDoCombustivel[] }
 
 const fmt = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v || 0)
 const fmtLitros = (v: number, dec = 3) => `${Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: dec, maximumFractionDigits: dec })} L`
@@ -66,7 +67,7 @@ const statusBadge = (s: string) => {
 
 const vazio = {
   solicitante_nome: '', solicitante_cargo: '', veiculo_categoria: 'FROTA' as 'FROTA' | 'AVULSO', veiculo_id: '', veiculo_placa: '',
-  veiculo_modelo: '', tipo_combustivel: 'GASOLINA', unidade_id: '', quantidade_autorizada: '',
+  veiculo_modelo: '', tipo_combustivel: 'GASOLINA', unidade_id: '', contrato_id: '', quantidade_autorizada: '',
   finalidade: '', data_requisicao: new Date().toISOString().split('T')[0], observacoes: '',
 }
 
@@ -85,6 +86,15 @@ export default function RequisicoesPage() {
   const orgaoId = typeof window === 'undefined' ? null : (() => { try { return JSON.parse(localStorage.getItem('orgao') || '{}').id || null } catch { return null } })()
   const { secretarias } = useSecretarias(orgaoId)
   const [combustiveis, setCombustiveis] = useState<CombustivelDisponivel[]>([])
+  // Contratos (postos) que valem para a secretaria e o combustível escolhidos; o primeiro é o preferido
+  const contratosDoTipo = combustiveis.find((c) => c.classe === form.tipo_combustivel)?.contratos ?? []
+  const contratoEscolhido = contratosDoTipo.find((c) => c.id === form.contrato_id) ?? contratosDoTipo[0] ?? null
+  useEffect(() => {
+    // trocou a secretaria ou o combustível: volta para o contrato preferido
+    setForm((f) => (contratosDoTipo.some((c) => c.id === f.contrato_id) ? f : { ...f, contrato_id: contratosDoTipo[0]?.id ?? '' }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form.tipo_combustivel, form.unidade_id, combustiveis])
+
   // A secretaria vem do usuário: quem é de uma secretaria fica nela; só quem tem acesso a todas escolhe
   const [acesso, setAcesso] = useState<{ todas: boolean; secretaria: { id: string; nome: string } | null }>({ todas: true, secretaria: null })
   useEffect(() => {
@@ -169,6 +179,7 @@ export default function RequisicoesPage() {
         quantidade_autorizada: parseFloat(form.quantidade_autorizada as any) || 0,
         veiculo_id: form.veiculo_id || undefined,
         unidade_id: form.unidade_id || undefined,
+        contrato_id: contratoEscolhido?.id || undefined,
       }
       const res = await authFetch(`${API_URL}/api/frota/requisicoes`, { method: 'POST', body: JSON.stringify(payload) })
       if (!res.ok) {
@@ -535,17 +546,35 @@ export default function RequisicoesPage() {
               </Select>
               {secretarias.length > 0 && form.unidade_id && combustiveis.length === 0 && <p className="text-xs text-amber-700">Esta secretaria não tem contrato de combustível vigente.</p>}
             </div>
+            {contratoEscolhido && (
+              <div className="space-y-1.5 col-span-2">
+                <Label>Posto e contrato</Label>
+                {contratosDoTipo.length > 1 ? (
+                  <Select value={contratoEscolhido.id} onValueChange={v => setForm({ ...form, contrato_id: v })}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {contratosDoTipo.map(c => <SelectItem key={c.id} value={c.id}>{c.posto} · contrato {c.numero} · saldo {fmtLitros(c.saldo, 0)}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <p className="rounded-md border bg-slate-50 px-3 py-2 text-sm">{contratoEscolhido.posto} · contrato {contratoEscolhido.numero}</p>
+                )}
+                <p className="text-xs text-muted-foreground">
+                  {contratoEscolhido.proprio ? 'Contrato da própria secretaria.' : 'A secretaria não tem contrato próprio deste combustível: vale o contrato geral da prefeitura.'}
+                  {contratosDoTipo.length > 1 ? ' Há mais de um contrato: escolha em qual posto abastecer.' : ''}
+                </p>
+              </div>
+            )}
             <div className="space-y-1.5">
               <Label>Quantidade Autorizada (litros) *</Label>
               <Input type="number" step="0.001" min="0" placeholder="0,000"
                 value={form.quantidade_autorizada}
                 onChange={e => setForm({ ...form, quantidade_autorizada: e.target.value })} />
               {(() => {
-                const doContrato = combustiveis.find(c => c.classe === form.tipo_combustivel)
-                const saldo = doContrato ? doContrato.saldo : getSaldoParaTipo(form.tipo_combustivel)
+                const saldo = contratoEscolhido ? contratoEscolhido.saldo : getSaldoParaTipo(form.tipo_combustivel)
                 return saldo === null ? null : (
                   <p className="text-xs text-muted-foreground">
-                    Saldo disponível: {fmtLitros(saldo, 3)} de {(LABEL_COMB[form.tipo_combustivel] || form.tipo_combustivel).toLowerCase()}{doContrato ? ' nos contratos da secretaria' : ''}
+                    Saldo disponível: {fmtLitros(saldo, 3)} de {(LABEL_COMB[form.tipo_combustivel] || form.tipo_combustivel).toLowerCase()}{contratoEscolhido ? ` no contrato ${contratoEscolhido.numero}` : ''}
                   </p>
                 )
               })()}
