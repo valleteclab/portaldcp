@@ -88,7 +88,8 @@ export default function VereadorSlugPage() {
   const [qtdOutro, setQtdOutro] = useState('')
   const [veiculos, setVeiculos] = useState<VeiculoOpcao[]>([])
   const [placaManual, setPlacaManual] = useState(false)
-  const [combustiveis, setCombustiveis] = useState<Array<{ classe: string; rotulo: string; saldo: number }>>([])
+  const [combustiveis, setCombustiveis] = useState<Array<{ classe: string; rotulo: string; saldo: number; contratos?: Array<{ id: string; numero: string; posto: string; saldo: number; proprio: boolean }> }>>([])
+  const [contratoId, setContratoId] = useState('')
   // Placa digitada à mão (sem lista, ou escolheu digitar): veículo avulso, de fora do cadastro da frota
   const avulso = placaManual || veiculos.length === 0
   const [cancelandoId, setCancelandoId] = useState<string | null>(null)
@@ -215,6 +216,7 @@ export default function VereadorSlugPage() {
           // Da lista = frota. Digitada à mão: o servidor decide pela placa (se for da frota, vincula; senão, avulso)
           veiculo_categoria: avulso ? undefined : 'FROTA',
           veiculo_modelo: avulso ? formPedido.veiculo_modelo : undefined,
+          contrato_id: contratoEscolhido?.id,
           tipo_combustivel: formPedido.tipo_combustivel,
           quantidade_autorizada: qtd,
           finalidade: formPedido.finalidade,
@@ -588,6 +590,9 @@ export default function VereadorSlugPage() {
 
   const QUANTIDADES = [20, 30, 40, 50]
   const COMB_OPTIONS = ['GASOLINA', 'ETANOL', 'DIESEL', 'FLEX', 'GNV']
+  // Postos/contratos que valem para a secretaria do solicitante no combustível escolhido (o primeiro é o preferido)
+  const contratosDoTipo = combustiveis.find(c => c.classe === formPedido.tipo_combustivel)?.contratos ?? []
+  const contratoEscolhido = contratosDoTipo.find(c => c.id === contratoId) ?? contratosDoTipo[0] ?? null
 
   const tabCombustivelContent = (
     <div className="pb-24 px-4 pt-4 space-y-4">
@@ -668,6 +673,20 @@ export default function VereadorSlugPage() {
                 ? combustiveis.map(c => <option key={c.classe} value={c.classe}>{c.rotulo}</option>)
                 : COMB_OPTIONS.map(c => <option key={c} value={c}>{c.charAt(0) + c.slice(1).toLowerCase()}</option>)}
             </select>
+            {contratoEscolhido && (
+              contratosDoTipo.length > 1 ? (
+                <select
+                  className="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-orange-400 bg-white"
+                  aria-label="Posto e contrato"
+                  value={contratoEscolhido.id}
+                  onChange={e => setContratoId(e.target.value)}
+                >
+                  {contratosDoTipo.map(c => <option key={c.id} value={c.id}>{c.posto} · contrato {c.numero}</option>)}
+                </select>
+              ) : (
+                <p className="text-xs text-slate-500">Posto: <span className="font-medium text-slate-700">{contratoEscolhido.posto}</span> · contrato {contratoEscolhido.numero}</p>
+              )
+            )}
           </div>
 
           <div className="space-y-1.5">

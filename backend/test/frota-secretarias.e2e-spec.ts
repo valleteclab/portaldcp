@@ -92,14 +92,21 @@ describe('Frota: contratos por secretaria e posto por CNPJ', () => {
     // não adianta mandar outra secretaria no corpo: vale a do acesso
     const forcado = await pedir('saude', 'GASOLINA_COMUM', 5, { unidade_id: U.SEMED, contrato_id: F.semedFilial });
     expect(forcado.status).toBe(400);
-    // o próprio da Saúde tem 20 L de aditivada: 25 L não cabem nele e vão para o geral (o saldo baixa no abastecimento)
-    const geral = await pedir('saude', 'GASOLINA_ADITIVADA', 25);
-    expect(geral.body.contrato_id).toBe(F.pmiMatriz);
+    // o próprio da Saúde tem 20 L de aditivada: 25 L NÃO vão para o geral da prefeitura — sem soma
+    const semSoma = await pedir('saude', 'GASOLINA_ADITIVADA', 25);
+    expect(semSoma.status).toBe(400);
+    expect(semSoma.body.message).toMatch(/Saldo insuficiente de gasolina aditivada no contrato da sua secretaria\. Disponível: 20 L/);
+    // escolher o contrato geral à mão também não vale para quem tem contrato próprio daquele combustível
+    const forcouGeral = await pedir('saude', 'GASOLINA_ADITIVADA', 5, { contrato_id: F.pmiMatriz });
+    expect(forcouGeral.status).toBe(400);
+    expect(forcouGeral.body.message).toMatch(/O contrato escolhido não vale para a sua secretaria em gasolina aditivada/);
+    // escolhendo o posto/contrato que vale: aceita
+    expect((await pedir('saude', 'GASOLINA_ADITIVADA', 5, { contrato_id: F.semsaMatriz })).body.contrato_id).toBe(F.semsaMatriz);
     // a Cultura não tem contrato próprio: usa o geral da prefeitura, e só o que ele tem
     expect((await pedir('cult', 'GASOLINA_ADITIVADA', 5)).body.contrato_id).toBe(F.pmiMatriz);
     expect((await pedir('cult', 'DIESEL_S500', 5)).body.message).toMatch(/Nenhum contrato da sua secretaria tem diesel s500/);
     const semSaldo = await pedir('educ', 'GASOLINA_COMUM', 500);
-    expect(semSaldo.body.message).toMatch(/Saldo insuficiente de gasolina comum nos contratos da sua secretaria\. Maior saldo disponível: 60 L/);
+    expect(semSaldo.body.message).toMatch(/Saldo insuficiente de gasolina comum no contrato da sua secretaria\. Disponível: 60 L/);
     // acesso sem secretaria só alcança o contrato geral
     expect((await pedir('sem', 'GASOLINA_ADITIVADA', 1)).body.contrato_id).toBe(F.pmiMatriz);
     expect((await pedir('sem', 'DIESEL_S500', 1)).status).toBe(400);
@@ -108,6 +115,9 @@ describe('Frota: contratos por secretaria e posto por CNPJ', () => {
   it('as telas recebem os combustíveis que a secretaria pode pedir', async () => {
     const saude = await api().get('/api/frota-pub/vereador/combustiveis').set(bearer(tok.saude)).expect(200);
     expect(saude.body.map((c: any) => c.classe)).toEqual(['DIESEL_S10_ADITIVADO', 'DIESEL_S500', 'GASOLINA_ADITIVADA']);
+    // cada combustível vem com o contrato e o posto que valem — o próprio da secretaria, sem o geral e sem soma
+    const aditivada = saude.body.find((c: any) => c.classe === 'GASOLINA_ADITIVADA');
+    expect(aditivada).toMatchObject({ saldo: 20, contratos: [{ id: F.semsaMatriz, numero: '044-SEMSA', posto: 'Posto E2E', saldo: 20, proprio: true }] });
     const cultura = await api().get('/api/frota-pub/vereador/combustiveis').set(bearer(tok.cult)).expect(200);
     expect(cultura.body.map((c: any) => c.classe)).toEqual(['GASOLINA_ADITIVADA']);
     const gestor = await api().get(`/api/frota/combustiveis?unidade_id=${U.SEMED}`).set(org()).expect(200);

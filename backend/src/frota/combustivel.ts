@@ -77,6 +77,9 @@ export interface ContratoCandidato {
   numero: string;
   fim: string; // YYYY-MM-DD
   itens: ItemCombustivel[] | null;
+  /** Posto (fornecedor) do contrato. */
+  fornecedor_nome?: string | null;
+  fornecedor_cnpj?: string | null;
   /** Secretarias do contrato de origem (vazio = contrato do órgão inteiro). */
   unidade_id?: string | null;
   atende_todas?: boolean;
@@ -84,40 +87,68 @@ export interface ContratoCandidato {
 }
 
 /**
- * Contrato para o pedido: só os que atendem a secretaria, têm o combustível e
- * saldo para os litros. Prefere o contrato PRÓPRIO da secretaria ao geral e,
- * entre iguais, o que vence primeiro (gasta antes o que expira antes).
+ * Contratos que a secretaria pode usar para um combustível, na ordem de
+ * preferência. REGRA (dono, 03/12/2026): a preferência é o contrato PRÓPRIO da
+ * secretaria, sem somar com o geral. Se ela tem contrato próprio com aquele
+ * combustível, só ele vale — o geral da prefeitura não completa o saldo. O
+ * geral só entra para a secretaria que não tem contrato próprio daquele
+ * combustível. Entre os que valem, primeiro o que vence antes.
+ */
+export function contratosDoCombustivel(candidatos: ContratoCandidato[], unidadeId: string | null | undefined, combustivel: unknown): Array<{ contrato: ContratoCandidato; idx: number; saldo: number }> {
+  const classe = classeDoCombustivel(combustivel);
+  const servem = candidatos
+    .filter((c) => secretariaAtendida(c, unidadeId))
+    .map((c) => ({ contrato: c, idx: c.itens?.length ? indiceDoItem(c.itens, combustivel) : -2 })) // -2 = contrato sem itens: serve a qualquer combustível
+    .filter((x) => x.idx !== -1)
+    .map((x) => ({ ...x, saldo: x.idx === -2 ? Infinity : saldoDoItem(x.contrato.itens![x.idx]) }));
+  const proprios = servem.filter((x) => !!x.contrato.unidade_id && x.contrato.unidade_id === unidadeId);
+  const valem = proprios.length ? proprios : servem;
+  const exato = (x: { contrato: ContratoCandidato; idx: number }) => (x.idx >= 0 && classeDoCombustivel(x.contrato.itens![x.idx].descricao) === classe ? 0 : 1);
+  return valem.sort((a, b) => exato(a) - exato(b) || a.contrato.fim.localeCompare(b.contrato.fim) || a.contrato.numero.localeCompare(b.contrato.numero));
+}
+
+/**
+ * Contrato para o pedido. Com `contratoId`, confere se é um dos que valem para a
+ * secretaria e o combustível (quem escolhe o posto escolhe entre eles); sem,
+ * pega o primeiro da preferência que tenha saldo.
  */
 export function escolherContrato(
   candidatos: ContratoCandidato[],
-  pedido: { unidadeId?: string | null; combustivel: unknown; litros: number },
-): { contrato: ContratoCandidato | null; motivo: 'OK' | 'SEM_CONTRATO_DA_SECRETARIA' | 'SEM_O_COMBUSTIVEL' | 'SEM_SALDO'; maiorSaldo?: number } {
-  const daSecretaria = candidatos.filter((c) => secretariaAtendida(c, pedido.unidadeId));
-  if (!daSecretaria.length) return { contrato: null, motivo: 'SEM_CONTRATO_DA_SECRETARIA' };
-  const comCombustivel = daSecretaria
-    .map((c) => ({ c, idx: c.itens?.length ? indiceDoItem(c.itens, pedido.combustivel) : -2 }))
-    .filter((x) => x.idx !== -1); // -2 = contrato sem itens (sem controle por combustível): serve a qualquer um
-  if (!comCombustivel.length) return { contrato: null, motivo: 'SEM_O_COMBUSTIVEL' };
-  const saldo = (x: { c: ContratoCandidato; idx: number }) => (x.idx === -2 ? Infinity : saldoDoItem(x.c.itens![x.idx]));
-  const comSaldo = comCombustivel.filter((x) => saldo(x) + 0.0005 >= pedido.litros);
-  if (!comSaldo.length) return { contrato: null, motivo: 'SEM_SALDO', maiorSaldo: Math.max(...comCombustivel.map(saldo)) };
-  const proprio = (c: ContratoCandidato) => (c.unidade_id && c.unidade_id === pedido.unidadeId ? 0 : 1);
-  const exato = (x: { c: ContratoCandidato; idx: number }) => (x.idx >= 0 && classeDoCombustivel(x.c.itens![x.idx].descricao) === classeDoCombustivel(pedido.combustivel) ? 0 : 1);
-  comSaldo.sort((a, b) => exato(a) - exato(b) || proprio(a.c) - proprio(b.c) || a.c.fim.localeCompare(b.c.fim) || a.c.numero.localeCompare(b.c.numero));
-  return { contrato: comSaldo[0].c, motivo: 'OK' };
+  pedido: { unidadeId?: string | null; combustivel: unknown; litros: number; contratoId?: string | null },
+): { contrato: ContratoCandidato | null; motivo: 'OK' | 'SEM_CONTRATO_DA_SECRETARIA' | 'SEM_O_COMBUSTIVEL' | 'SEM_SALDO' | 'CONTRATO_NAO_VALE'; maiorSaldo?: number } {
+  if (!candidatos.some((c) => secretariaAtendida(c, pedido.unidadeId))) return { contrato: null, motivo: 'SEM_CONTRATO_DA_SECRETARIA' };
+  const valem = contratosDoCombustivel(candidatos, pedido.unidadeId, pedido.combustivel);
+  if (!valem.length) return { contrato: null, motivo: 'SEM_O_COMBUSTIVEL' };
+  const alvo = pedido.contratoId ? valem.filter((x) => x.contrato.id === pedido.contratoId) : valem;
+  if (!alvo.length) return { contrato: null, motivo: 'CONTRATO_NAO_VALE' };
+  const comSaldo = alvo.find((x) => x.saldo + 0.0005 >= pedido.litros);
+  if (!comSaldo) return { contrato: null, motivo: 'SEM_SALDO', maiorSaldo: Math.max(...alvo.map((x) => x.saldo)) };
+  return { contrato: comSaldo.contrato, motivo: 'OK' };
 }
 
-/** Combustíveis que a secretaria pode pedir hoje, somando os contratos que a atendem. */
-export function combustiveisDisponiveis(candidatos: ContratoCandidato[], unidadeId?: string | null): Array<{ classe: ClasseCombustivel; rotulo: string; saldo: number; preco_litro: number }> {
-  const mapa = new Map<ClasseCombustivel, { saldo: number; preco: number }>();
-  for (const c of candidatos.filter((x) => secretariaAtendida(x, unidadeId))) {
-    for (const i of c.itens ?? []) {
-      const classe = classeDoCombustivel(i.descricao);
-      if (classe === 'OUTRO') continue;
-      const a = mapa.get(classe) ?? { saldo: 0, preco: Number(i.preco_litro) || 0 };
-      a.saldo += saldoDoItem(i);
-      mapa.set(classe, a);
-    }
+export interface OpcaoCombustivel {
+  classe: ClasseCombustivel;
+  rotulo: string;
+  /** Saldo do contrato preferido (o primeiro da lista) — nunca a soma. */
+  saldo: number;
+  preco_litro: number;
+  /** Contratos entre os quais o pedido pode escolher o posto, na ordem de preferência. */
+  contratos: Array<{ id: string; numero: string; posto: string; saldo: number; preco_litro: number; proprio: boolean }>;
+}
+
+/** Combustíveis que a secretaria pode pedir hoje, cada um com os contratos (e postos) que valem para ela. */
+export function combustiveisDisponiveis(candidatos: ContratoCandidato[], unidadeId?: string | null): OpcaoCombustivel[] {
+  const classes = new Set<ClasseCombustivel>();
+  for (const c of candidatos.filter((x) => secretariaAtendida(x, unidadeId))) for (const i of c.itens ?? []) { const k = classeDoCombustivel(i.descricao); if (k !== 'OUTRO') classes.add(k); }
+  const opcoes: OpcaoCombustivel[] = [];
+  for (const classe of classes) {
+    const valem = contratosDoCombustivel(candidatos, unidadeId, classe).filter((x) => x.idx >= 0 && classeDoCombustivel(x.contrato.itens![x.idx].descricao) === classe);
+    if (!valem.length) continue;
+    const contratos = valem.map((x) => ({
+      id: x.contrato.id, numero: x.contrato.numero, posto: String(x.contrato.fornecedor_nome ?? '').trim() || 'Posto',
+      saldo: Math.round(x.saldo * 1000) / 1000, preco_litro: Number(x.contrato.itens![x.idx].preco_litro) || 0, proprio: !!x.contrato.unidade_id && x.contrato.unidade_id === unidadeId,
+    }));
+    opcoes.push({ classe, rotulo: ROTULO_COMBUSTIVEL[classe], saldo: contratos[0].saldo, preco_litro: contratos[0].preco_litro, contratos });
   }
-  return [...mapa].map(([classe, v]) => ({ classe, rotulo: ROTULO_COMBUSTIVEL[classe], saldo: Math.round(v.saldo * 1000) / 1000, preco_litro: v.preco })).sort((a, b) => a.rotulo.localeCompare(b.rotulo));
+  return opcoes.sort((a, b) => a.rotulo.localeCompare(b.rotulo));
 }
