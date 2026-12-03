@@ -202,9 +202,26 @@ export class FrotaController {
     return this.frotaService.listarRequisicoes(this.getOrgaoId(req.user), mes, status);
   }
 
+  private usuarioId(user: JwtPayload): string | null {
+    return user.type === UserType.USUARIO ? user.sub : null;
+  }
+
+  /** De qual secretaria é o usuário, e se ele pode pedir por qualquer uma. */
+  @Get('minha-secretaria')
+  async minhaSecretaria(@Req() req: { user: JwtPayload }) {
+    return this.frotaService.secretariaDoUsuario(this.usuarioId(req.user));
+  }
+
+  /** Combustíveis que a secretaria pode pedir hoje. Usuário preso a uma secretaria vê só os dela. */
+  @Get('combustiveis')
+  async combustiveis(@Req() req: { user: JwtPayload }, @Query('unidade_id') unidadeId?: string) {
+    const acesso = await this.frotaService.secretariaDoUsuario(this.usuarioId(req.user));
+    return this.frotaService.combustiveisDaSecretaria(this.getOrgaoId(req.user), acesso.todas ? unidadeId || null : acesso.secretaria!.id);
+  }
+
   @Post('requisicoes')
   async criarRequisicao(@Req() req: { user: JwtPayload }, @Body() body: any) {
-    return this.frotaService.criarRequisicao(this.getOrgaoId(req.user), body);
+    return this.frotaService.criarRequisicao(this.getOrgaoId(req.user), body, { usuarioId: this.usuarioId(req.user) });
   }
 
   @Put('requisicoes/:id')

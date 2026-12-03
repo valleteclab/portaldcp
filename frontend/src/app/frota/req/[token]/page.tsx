@@ -1,5 +1,6 @@
 'use client'
 
+import { rotuloCombustivel } from '@/lib/frota/combustivel'
 import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 import { API_URL } from '@/lib/api'
@@ -316,7 +317,7 @@ export default function ReqTokenPage() {
                 Combustível Autorizado
               </p>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
-                <Field label="Tipo" value={TIPO_COMBUSTIVEL_LABELS[requisicao.tipo_combustivel] || requisicao.tipo_combustivel} />
+                <Field label="Tipo" value={rotuloCombustivel(requisicao.tipo_combustivel)} />
                 <Field label="Quantidade" value={fmtLitros(requisicao.quantidade_autorizada)} highlight />
               </div>
               {requisicao.finalidade && (

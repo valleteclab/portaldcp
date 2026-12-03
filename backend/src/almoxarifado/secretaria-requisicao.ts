@@ -59,6 +59,26 @@ async function podePedirPela(manager: EntityManager, usuarioId: string | null | 
   return { pode: false, dele: u.nome };
 }
 
+/**
+ * A secretaria vem do USUÁRIO. Quem é de uma secretaria fica preso a ela;
+ * `todas` = pode escolher (login do órgão, administrador, quem é da prefeitura
+ * — a secretaria principal — ou de setor sem secretaria).
+ */
+export async function secretariaDoUsuario(manager: EntityManager, usuarioId: string | null | undefined): Promise<{ todas: boolean; secretaria: { id: string; nome: string } | null }> {
+  if (!usuarioId) return { todas: true, secretaria: null };
+  const [u] = await manager
+    .query(
+      `SELECT u.role::text AS role, s.unidade_id::text AS unidade_id, un.principal, COALESCE(NULLIF(un.sigla, ''), un.nome) AS nome
+         FROM usuarios u LEFT JOIN setores s ON s.id::text = u.setor_id::text LEFT JOIN unidades_orgao un ON un.id = s.unidade_id
+        WHERE u.id::text = $1`,
+      [usuarioId],
+    )
+    .catch(() => []);
+  const dele = u?.unidade_id ? { id: u.unidade_id as string, nome: u.nome as string } : null;
+  if (!u || u.role === 'ADMIN' || !u.unidade_id || u.principal) return { todas: true, secretaria: dele };
+  return { todas: false, secretaria: dele };
+}
+
 const qtd = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 4 });
 
 /**

@@ -1,5 +1,6 @@
 'use client'
 
+import { rotuloCombustivel } from '@/lib/frota/combustivel'
 import { useState, useEffect, useCallback } from 'react'
 import { useParams } from 'next/navigation'
 import { Loader2, Fuel, ClipboardList, Home, User, ChevronRight, CheckCircle, Clock, XCircle, Lock, LogOut, ExternalLink, Share2 } from 'lucide-react'
@@ -87,6 +88,7 @@ export default function VereadorSlugPage() {
   const [qtdOutro, setQtdOutro] = useState('')
   const [veiculos, setVeiculos] = useState<VeiculoOpcao[]>([])
   const [placaManual, setPlacaManual] = useState(false)
+  const [combustiveis, setCombustiveis] = useState<Array<{ classe: string; rotulo: string; saldo: number }>>([])
   // Placa digitada à mão (sem lista, ou escolheu digitar): veículo avulso, de fora do cadastro da frota
   const avulso = placaManual || veiculos.length === 0
   const [cancelandoId, setCancelandoId] = useState<string | null>(null)
@@ -142,6 +144,15 @@ export default function VereadorSlugPage() {
         const rv = await fetch(`${FROTA_PUB}/vereador/veiculos`, { headers: { Authorization: `Bearer ${t}` } })
         if (rv.ok) setVeiculos(await rv.json())
       } catch { /* sem lista, cai no campo de placa */ }
+      try {
+        // combustíveis dos contratos da secretaria do solicitante; sem contratos por combustível, fica a lista fixa
+        const rc = await fetch(`${FROTA_PUB}/vereador/combustiveis`, { headers: { Authorization: `Bearer ${t}` } })
+        const lista = rc.ok ? await rc.json() : []
+        if (Array.isArray(lista) && lista.length) {
+          setCombustiveis(lista)
+          setFormPedido((f) => (lista.some((c: { classe: string }) => c.classe === f.tipo_combustivel) ? f : { ...f, tipo_combustivel: lista[0].classe }))
+        }
+      } catch { /* fica a lista fixa */ }
     } catch { /* ignore */ }
     finally { setLoading(false) }
   }, [])
@@ -438,7 +449,7 @@ export default function VereadorSlugPage() {
                 >
                   {requisicoesAprovadas.map(r => (
                     <option key={r.id} value={r.id}>
-                      {r.codigo} — {fmtLitros(r.quantidade_autorizada)} · {r.tipo_combustivel}
+                      {r.codigo} — {fmtLitros(r.quantidade_autorizada)} · {rotuloCombustivel(r.tipo_combustivel)}
                     </option>
                   ))}
                 </select>
@@ -486,7 +497,7 @@ export default function VereadorSlugPage() {
                 </div>
                 <div className="bg-green-700/50 rounded-xl p-3">
                   <p className="text-green-300 text-xs uppercase tracking-wide">COMBUSTÍVEL</p>
-                  <p className="text-white font-bold capitalize">{exibir.tipo_combustivel.toLowerCase()}</p>
+                  <p className="text-white font-bold">{rotuloCombustivel(exibir.tipo_combustivel)}</p>
                 </div>
                 <div className="bg-green-700/50 rounded-xl p-3">
                   <p className="text-green-300 text-xs uppercase tracking-wide">VEÍCULO</p>
@@ -557,7 +568,7 @@ export default function VereadorSlugPage() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-semibold text-slate-800 font-mono">{r.codigo}</p>
-                      <p className="text-xs text-slate-400 truncate">{r.quantidade_autorizada} L · {r.tipo_combustivel} · {r.veiculo_placa}</p>
+                      <p className="text-xs text-slate-400 truncate">{r.quantidade_autorizada} L · {rotuloCombustivel(r.tipo_combustivel)} · {r.veiculo_placa}</p>
                       <p className="text-xs text-slate-400">{fmtData(r.data_requisicao)} · {r.finalidade}</p>
                     </div>
                     <span className={`text-xs px-2 py-0.5 rounded-full border ${s.color}`}>
@@ -606,7 +617,7 @@ export default function VereadorSlugPage() {
                     setFormPedido({
                       ...formPedido,
                       veiculo_placa: e.target.value.toUpperCase(),
-                      tipo_combustivel: v?.tipo_combustivel && COMB_OPTIONS.includes(v.tipo_combustivel) ? v.tipo_combustivel : formPedido.tipo_combustivel,
+                      tipo_combustivel: !combustiveis.length && v?.tipo_combustivel && COMB_OPTIONS.includes(v.tipo_combustivel) ? v.tipo_combustivel : formPedido.tipo_combustivel,
                       km_hodometro: v?.km_atual && !formPedido.km_hodometro ? String(v.km_atual) : formPedido.km_hodometro,
                     })
                   }}
@@ -653,7 +664,9 @@ export default function VereadorSlugPage() {
               value={formPedido.tipo_combustivel}
               onChange={e => setFormPedido({ ...formPedido, tipo_combustivel: e.target.value })}
             >
-              {COMB_OPTIONS.map(c => <option key={c} value={c}>{c.charAt(0) + c.slice(1).toLowerCase()}</option>)}
+              {combustiveis.length > 0
+                ? combustiveis.map(c => <option key={c.classe} value={c.classe}>{c.rotulo}</option>)
+                : COMB_OPTIONS.map(c => <option key={c} value={c}>{c.charAt(0) + c.slice(1).toLowerCase()}</option>)}
             </select>
           </div>
 
@@ -751,7 +764,7 @@ export default function VereadorSlugPage() {
             <div className="grid grid-cols-2 gap-2 text-sm">
               <div><span className="text-slate-400 text-xs">Litros</span><br /><span className="font-semibold">{r.status === 'ABASTECIDO' ? fmtLitros(r.quantidade_abastecida || 0) : fmtLitros(r.quantidade_autorizada)}</span>
                 {liberadoEmParte(r) && <span className="block text-xs text-amber-600">pediu {fmtLitros(Number(r.quantidade_solicitada))}, liberado {fmtLitros(r.quantidade_autorizada)}</span>}</div>
-              <div><span className="text-slate-400 text-xs">Combustível</span><br /><span className="font-semibold">{r.tipo_combustivel}</span></div>
+              <div><span className="text-slate-400 text-xs">Combustível</span><br /><span className="font-semibold">{rotuloCombustivel(r.tipo_combustivel)}</span></div>
               <div><span className="text-slate-400 text-xs">Veículo</span><br /><span className="font-mono font-semibold">{r.veiculo_placa}</span></div>
               <div><span className="text-slate-400 text-xs">Data</span><br /><span className="font-semibold">{fmtData(r.data_requisicao)}</span></div>
             </div>

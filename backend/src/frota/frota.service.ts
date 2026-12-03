@@ -1,3 +1,6 @@
+import { secretariaDoUsuario } from '../almoxarifado/secretaria-requisicao';
+import { ContratoCandidato, ROTULO_COMBUSTIVEL, classeDoCombustivel, combustiveisDisponiveis, escolherContrato, indiceDoItem } from './combustivel';
+import { secretariaAtendida } from '../contratos/secretarias-contrato';
 import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Between, ILike, Like, Or, DataSource, In } from 'typeorm';
@@ -354,10 +357,7 @@ export class FrotaService {
     const itens = contrato.itens;
     if (Array.isArray(itens) && itens.length > 0) {
       const tipo = String(tipoCombustivel || '').toLowerCase();
-      const item = itens.find((i) => {
-        const desc = String(i.descricao || '').toLowerCase();
-        return desc.includes(tipo) || tipo.includes(desc) || desc === tipo;
-      });
+      const item = itens[indiceDoItem(itens as any, tipoCombustivel)];
       if (item && item.preco_litro != null) return Number(item.preco_litro);
     }
     return Number(contrato.preco_litro || 0);
@@ -375,10 +375,7 @@ export class FrotaService {
     const itens = contrato.itens;
     if (Array.isArray(itens) && itens.length > 0) {
       const tipo = String(tipoCombustivel || '').toLowerCase();
-      const item = itens.find((i) => {
-        const desc = String(i.descricao || '').toLowerCase();
-        return desc.includes(tipo) || tipo.includes(desc) || desc === tipo;
-      });
+      const item = itens[indiceDoItem(itens as any, tipoCombustivel)];
       if (item) {
         const qtdContratada = Number(item.quantidade_contratada) || 0;
         const qtdConsumida = Number(item.quantidade_consumida ?? 0) || 0;
@@ -498,7 +495,44 @@ export class FrotaService {
     }));
   }
 
-  async criarRequisicao(orgaoId: string, dados: any) {
+  /** Contratos de combustível vigentes hoje, com as secretarias do contrato de origem. */
+  async contratosCandidatos(orgaoId: string): Promise<ContratoCandidato[]> {
+    const hoje = hojeBrasil();
+    const linhas = await this.dataSource.query(
+      `SELECT f.id::text AS id, f.numero_contrato AS numero, f.data_fim::text AS fim, f.itens, f.fornecedor_cnpj,
+              c.unidade_id::text AS unidade_id, COALESCE(c.atende_todas, true) AS atende_todas, c.secretarias_atendidas
+         FROM frota_contratos_abastecimento f LEFT JOIN contratos c ON c.id::text = f.contrato_id::text
+        WHERE f.orgao_id::text = $1 AND f.ativo = true AND f.data_inicio <= $2 AND f.data_fim >= $2`,
+      [orgaoId, hoje],
+    );
+    return linhas.map((l: any) => ({ ...l, fim: String(l.fim).slice(0, 10), itens: Array.isArray(l.itens) && l.itens.length ? l.itens : null }));
+  }
+
+  secretariaDoUsuario(usuarioId: string | null) {
+    return secretariaDoUsuario(this.dataSource.manager, usuarioId);
+  }
+
+  /** Combustíveis que a secretaria pode pedir hoje (para as telas de pedido). */
+  async combustiveisDaSecretaria(orgaoId: string, unidadeId?: string | null) {
+    return combustiveisDisponiveis(await this.contratosCandidatos(orgaoId), unidadeId ?? null);
+  }
+
+  /** Contratos que um posto atende: todos os vigentes do mesmo CNPJ do contrato do acesso dele. */
+  async contratosDoPosto(orgaoId: string, contratoIdDoAcesso: string | null): Promise<string[] | null> {
+    if (!contratoIdDoAcesso) return null;
+    const linhas: Array<{ id: string }> = await this.dataSource.query(
+      `SELECT f.id::text AS id FROM frota_contratos_abastecimento f
+        WHERE f.orgao_id::text = $1 AND regexp_replace(COALESCE(f.fornecedor_cnpj, ''), '\\D', '', 'g') <> ''
+          AND regexp_replace(COALESCE(f.fornecedor_cnpj, ''), '\\D', '', 'g') =
+              (SELECT regexp_replace(COALESCE(x.fornecedor_cnpj, ''), '\\D', '', 'g') FROM frota_contratos_abastecimento x WHERE x.id::text = $2 AND x.orgao_id::text = $1)`,
+      [orgaoId, contratoIdDoAcesso],
+    );
+    const ids = new Set(linhas.map((l) => l.id));
+    ids.add(contratoIdDoAcesso);
+    return [...ids];
+  }
+
+  async criarRequisicao(orgaoId: string, dados: any, ator: { usuarioId?: string | null } = {}) {
     // Litros: número de verdade e maior que zero. Pedido negativo somava ao
     // contrário na cota (aumentava o disponível) e zero virava autorização vazia.
     const litrosPedidos = litrosValidos(dados.quantidade_autorizada);
@@ -564,8 +598,46 @@ export class FrotaService {
       }
     }
 
-    // Vincula ao contrato ativo se não especificado
-    if (!dados.contrato_id) {
+    // SECRETARIA DO PEDIDO: vem de quem pede — do acesso do solicitante ou do usuário do painel
+    if (dados.credencial_solicitante_id) {
+      const [cr] = await this.dataSource.query(`SELECT unidade_id::text AS unidade_id FROM frota_credenciais WHERE id::text = $1 AND orgao_id::text = $2`, [dados.credencial_solicitante_id, orgaoId]);
+      dados.unidade_id = cr?.unidade_id ?? null; // quem pede só usa contrato da sua secretaria: não vale o que vier no corpo
+    } else {
+      // Painel: a secretaria vem do usuário. Só quem tem acesso a todas escolhe.
+      const acesso = await secretariaDoUsuario(this.dataSource.manager, ator.usuarioId);
+      if (!acesso.todas) {
+        dados.unidade_id = acesso.secretaria!.id;
+      } else if (dados.unidade_id) {
+        const [un] = await this.dataSource.query(`SELECT id::text AS id FROM unidades_orgao WHERE id::text = $1 AND orgao_id::text = $2`, [dados.unidade_id, orgaoId]);
+        if (!un) throw new BadRequestException('A secretaria informada não é deste órgão.');
+      } else {
+        dados.unidade_id = null;
+      }
+    }
+
+    // CONTRATO: entre os vigentes, o que atende a secretaria e tem o combustível com saldo
+    const candidatos = await this.contratosCandidatos(orgaoId);
+    const controlado = candidatos.some((c) => c.unidade_id || c.itens?.length);
+    if (dados.contrato_id) {
+      const escolhido = candidatos.find((c) => c.id === dados.contrato_id);
+      if (escolhido && !secretariaAtendida(escolhido, dados.unidade_id)) {
+        throw new BadRequestException(`O contrato ${escolhido.numero} não atende a secretaria deste pedido.`);
+      }
+    } else if (controlado) {
+      const r = escolherContrato(candidatos, { unidadeId: dados.unidade_id, combustivel: dados.tipo_combustivel, litros: Number(dados.quantidade_autorizada) || 0 });
+      if (!r.contrato) {
+        const nome = ROTULO_COMBUSTIVEL[classeDoCombustivel(dados.tipo_combustivel)] ?? String(dados.tipo_combustivel || 'este combustível');
+        throw new BadRequestException(
+          r.motivo === 'SEM_CONTRATO_DA_SECRETARIA'
+            ? (dados.unidade_id ? 'Não há contrato de combustível vigente que atenda a sua secretaria.' : 'Os contratos de combustível são por secretaria e o pedido não tem secretaria. Peça ao gestor para definir a secretaria do seu acesso.')
+            : r.motivo === 'SEM_O_COMBUSTIVEL'
+              ? `Nenhum contrato da sua secretaria tem ${nome.toLowerCase()}.`
+              : `Saldo insuficiente de ${nome.toLowerCase()} nos contratos da sua secretaria. Maior saldo disponível: ${(r.maiorSaldo ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 })} L.`,
+        );
+      }
+      dados.contrato_id = r.contrato.id;
+    } else {
+      // Órgão de contrato único, sem itens nem secretaria: o contrato ativo, como sempre foi
       const contratoAtivo = await this.obterContratoAtivo(orgaoId);
       if (contratoAtivo) dados.contrato_id = contratoAtivo.id;
     }
@@ -772,10 +844,7 @@ export class FrotaService {
       if (qtd > 0) {
         const tipo = String(req.tipo_combustivel || '').toLowerCase();
         const itens = [...req.contrato.itens];
-        const idx = itens.findIndex((i) => {
-          const desc = String(i.descricao || '').toLowerCase();
-          return desc.includes(tipo) || tipo.includes(desc) || desc === tipo;
-        });
+        const idx = indiceDoItem(itens as any, tipo);
         if (idx >= 0) {
           itens[idx].quantidade_consumida = Math.max(0, (itens[idx].quantidade_consumida ?? 0) - qtd);
           await this.contratoRepository.update(req.contrato_id, { itens });
@@ -807,7 +876,7 @@ export class FrotaService {
     atendente_nome?: string;
     km_hodometro?: number;
     observacoes?: string;
-  }, doPosto?: { contratoId: string | null; codigoPosto?: string }) {
+  }, doPosto?: { contratoIds: string[] | null; codigoPosto?: string }) {
     const qtd = Number(dados.quantidade_abastecida);
     if (!Number.isFinite(qtd) || qtd <= 0) {
       throw new BadRequestException('Informe a quantidade abastecida em litros.');
@@ -827,8 +896,8 @@ export class FrotaService {
       if (doPosto) {
         // Posto só confirma o que é do contrato dele, dentro da validade e — quando
         // confirma pelo número interno — mostrando o código que o motorista apresentou.
-        if (doPosto.contratoId && req.contrato_id && doPosto.contratoId !== req.contrato_id) {
-          throw new ForbiddenException('Esta autorização é de outro contrato de combustível.');
+        if (doPosto.contratoIds && req.contrato_id && !doPosto.contratoIds.includes(req.contrato_id)) {
+          throw new ForbiddenException('Esta autorização é de um contrato de outro posto.');
         }
         if (req.token_expiry && new Date() > req.token_expiry) {
           throw new BadRequestException('Autorização vencida. Peça ao gestor uma nova.');
@@ -866,10 +935,7 @@ export class FrotaService {
       if (contrato && Array.isArray(contrato.itens)) {
         const tipo = String(req.tipo_combustivel || '').toLowerCase();
         const itens = [...contrato.itens];
-        const idx = itens.findIndex((i) => {
-          const desc = String(i.descricao || '').toLowerCase();
-          return desc.includes(tipo) || tipo.includes(desc) || desc === tipo;
-        });
+        const idx = indiceDoItem(itens as any, tipo);
         if (idx >= 0) {
           itens[idx].quantidade_consumida = (itens[idx].quantidade_consumida ?? 0) + qtd;
           await manager.update(FrotaContrato, contrato.id, { itens });
@@ -901,7 +967,7 @@ export class FrotaService {
    * com o código e o token delas o posto podia registrar um abastecimento sem o
    * motorista nunca ter aparecido.
    */
-  async obterDashboardPosto(orgaoId: string, mes?: string, paraOPosto?: { contratoId: string | null }) {
+  async obterDashboardPosto(orgaoId: string, mes?: string, paraOPosto?: { contratoIds: string[] | null }) {
     const mesAtual = mes || mesAtualBrasil();
     const { inicio: dataInicio, fim: dataFim } = intervaloDoMes(mesAtual);
 
@@ -913,8 +979,8 @@ export class FrotaService {
       relations: ['contrato'],
       order: { created_at: 'DESC' },
     });
-    const requisicoes = paraOPosto?.contratoId
-      ? todasDoMes.filter((r) => !r.contrato_id || r.contrato_id === paraOPosto.contratoId)
+    const requisicoes = paraOPosto?.contratoIds
+      ? todasDoMes.filter((r) => !r.contrato_id || paraOPosto.contratoIds!.includes(r.contrato_id))
       : todasDoMes;
 
     const abastecidas = requisicoes.filter(r => r.status === StatusRequisicaoFrota.ABASTECIDO);
@@ -976,13 +1042,13 @@ export class FrotaService {
    * do pedido — o mesmo critério do painel e do arquivo do SIGA, para os totais
    * baterem. `paraOPosto`: só o que já abasteceu, e do contrato dele.
    */
-  async relatorioAbastecimentos(orgaoId: string, mes?: string, paraOPosto?: { contratoId: string | null }): Promise<RelatorioAbastecimentos> {
+  async relatorioAbastecimentos(orgaoId: string, mes?: string, paraOPosto?: { contratoIds: string[] | null }): Promise<RelatorioAbastecimentos> {
     const mesRef = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(mes || '')) ? String(mes) : mesAtualBrasil();
     const { inicio, fim } = intervaloDoMes(mesRef);
     const where: any = { orgao_id: orgaoId, data_requisicao: Between(inicio, fim) };
     if (paraOPosto) where.status = StatusRequisicaoFrota.ABASTECIDO;
     let lista = await this.requisicaoRepository.find({ where });
-    if (paraOPosto?.contratoId) lista = lista.filter((r) => !r.contrato_id || r.contrato_id === paraOPosto.contratoId);
+    if (paraOPosto?.contratoIds) lista = lista.filter((r) => !r.contrato_id || paraOPosto.contratoIds!.includes(r.contrato_id));
     return montarRelatorioAbastecimentos(mesRef, lista as any, !!paraOPosto);
   }
 

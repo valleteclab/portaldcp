@@ -59,7 +59,9 @@ export class FrotaPublicController {
   private async posto(auth: string) {
     const payload = getPostoPayload(bearerToken(auth), this.frotaAuth);
     const cred = await this.frotaAuth.credencialVigente(payload);
-    return { payload, contratoId: cred.contrato_id ?? null };
+    // O posto atende todos os contratos vigentes do CNPJ dele (um por secretaria), não só o do cadastro
+    const contratoIds = await this.frotaService.contratosDoPosto(payload.orgaoId, cred.contrato_id ?? null);
+    return { payload, contratoIds };
   }
 
   /** Token de solicitante válido E credencial ainda ativa. */
@@ -172,7 +174,7 @@ export class FrotaPublicController {
     @Headers('authorization') auth: string,
     @Req() req: Request,
   ) {
-    const { payload, contratoId } = await this.posto(auth);
+    const { payload, contratoIds } = await this.posto(auth);
     const requisicao = await this.frotaAuth.verificarTokenAcesso(token);
     if (payload.orgaoId !== requisicao.orgao_id) {
       throw new UnauthorizedException('Este posto não pode confirmar requisições de outro órgão');
@@ -181,7 +183,7 @@ export class FrotaPublicController {
       requisicao.id,
       requisicao.orgao_id,
       dadosDaConfirmacao(body, payload.nome),
-      { contratoId },
+      { contratoIds },
     );
     await this.frotaAuth.log(payload.sub, requisicao.orgao_id, getIp(req), getUserAgent(req),
       AcaoFrotaLog.CONFIRMAR_ABASTECIMENTO, { codigo: requisicao.codigo, token }, true);
@@ -200,10 +202,10 @@ export class FrotaPublicController {
     @Headers('authorization') auth: string,
     @Req() req: Request,
   ) {
-    const { payload, contratoId } = await this.posto(auth);
+    const { payload, contratoIds } = await this.posto(auth);
     const result = await this.frotaService.verificarCodigo(codigo, payload.orgaoId);
     // Autorização de outro contrato (outro posto do mesmo órgão): para este posto, não existe.
-    if (contratoId && result.contrato_id && result.contrato_id !== contratoId) throw new NotFoundException('Código não encontrado');
+    if (contratoIds && result.contrato_id && !contratoIds.includes(result.contrato_id)) throw new NotFoundException('Código não encontrado');
     if (result.status !== 'AUTORIZADO') throw new BadRequestException(`Autorização não disponível (status: ${result.status})`);
     await this.frotaAuth.log(payload.sub, payload.orgaoId, getIp(req), getUserAgent(req),
       AcaoFrotaLog.VERIFICAR_REQ, { codigo }, true);
@@ -217,11 +219,11 @@ export class FrotaPublicController {
     @Headers('authorization') auth: string,
     @Req() req: Request,
   ) {
-    const { payload, contratoId } = await this.posto(auth);
+    const { payload, contratoIds } = await this.posto(auth);
     // Pelo número interno, o posto prova que o motorista apareceu informando o código dele.
     const result = await this.frotaService.confirmarAbastecimento(
       id, payload.orgaoId, dadosDaConfirmacao(body, payload.nome),
-      { contratoId, codigoPosto: String(body?.codigo_posto ?? '') },
+      { contratoIds, codigoPosto: String(body?.codigo_posto ?? '') },
     );
     await this.frotaAuth.log(payload.sub, payload.orgaoId, getIp(req), getUserAgent(req),
       AcaoFrotaLog.CONFIRMAR_ABASTECIMENTO, { id }, true);
@@ -236,8 +238,8 @@ export class FrotaPublicController {
 
   @Get('posto/dashboard')
   async postoDashboard(@Headers('authorization') auth: string, @Query('mes') mes?: string) {
-    const { payload, contratoId } = await this.posto(auth);
-    return this.frotaService.obterDashboardPosto(payload.orgaoId, mes, { contratoId });
+    const { payload, contratoIds } = await this.posto(auth);
+    return this.frotaService.obterDashboardPosto(payload.orgaoId, mes, { contratoIds });
   }
 
   /** Relatório do mês para o posto conferir a fatura: só o que ele abasteceu. `formato=csv` baixa a planilha. */
@@ -248,8 +250,8 @@ export class FrotaPublicController {
     @Query('mes') mes?: string,
     @Query('formato') formato?: string,
   ) {
-    const { payload, contratoId } = await this.posto(auth);
-    const rel = await this.frotaService.relatorioAbastecimentos(payload.orgaoId, mes, { contratoId });
+    const { payload, contratoIds } = await this.posto(auth);
+    const rel = await this.frotaService.relatorioAbastecimentos(payload.orgaoId, mes, { contratoIds });
     const orgao = await this.frotaService.nomeDoOrgao(payload.orgaoId);
     if (formato !== 'csv') return res.json({ ...rel, orgao_nome: orgao, posto_nome: payload.nome });
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -328,6 +330,14 @@ export class FrotaPublicController {
   }
 
   /** Veículos que o vereador pode escolher no pedido */
+  /** Combustíveis que o solicitante pode pedir: os dos contratos da secretaria dele. */
+  @Get('vereador/combustiveis')
+  async vereadorCombustiveis(@Headers('authorization') auth: string) {
+    const payload = await this.solicitante(auth);
+    const unidadeId = await this.frotaAuth.secretariaDaCredencial(payload.sub, payload.orgaoId);
+    return this.frotaService.combustiveisDaSecretaria(payload.orgaoId, unidadeId);
+  }
+
   @Get('vereador/veiculos')
   async vereadorVeiculos(@Headers('authorization') auth: string) {
     const payload = await this.solicitante(auth);

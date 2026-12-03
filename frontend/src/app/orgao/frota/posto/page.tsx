@@ -1,5 +1,6 @@
 'use client'
 
+import { rotuloCombustivel } from '@/lib/frota/combustivel'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -354,7 +355,7 @@ export default function PainelPostoPage() {
                     </div>
                     <div className="bg-white rounded-lg px-3 py-2 border border-green-100">
                       <p className="text-xs text-gray-400 uppercase tracking-wide mb-0.5">Combustível</p>
-                      <p className="font-semibold text-sm">{reqVerificada.tipo_combustivel}</p>
+                      <p className="font-semibold text-sm">{rotuloCombustivel(reqVerificada.tipo_combustivel)}</p>
                     </div>
                     <div className="bg-white rounded-lg px-3 py-2 border border-green-100">
                       <p className="text-xs text-gray-400 uppercase tracking-wide mb-0.5">Qtd. Autorizada</p>
@@ -520,7 +521,7 @@ export default function PainelPostoPage() {
                     </div>
                   </TableCell>
                   <TableCell className="font-mono font-semibold">{r.veiculo_placa}</TableCell>
-                  <TableCell className="text-sm">{r.tipo_combustivel}</TableCell>
+                  <TableCell className="text-sm">{rotuloCombustivel(r.tipo_combustivel)}</TableCell>
                   <TableCell className="text-right font-semibold text-orange-600">
                     {r.status === 'ABASTECIDO'
                       ? fmtLitros(r.quantidade_abastecida || 0)
