@@ -38,6 +38,8 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
   const [marcadas, setMarcadas] = useState<Set<string>>(new Set())
   const [limites, setLimites] = useState<Record<string, string>>({})
   const [salvando, setSalvando] = useState(false)
+  // Um tipo de limite por vez, para a tela ficar simples: nenhum, em reais ou por quantidade de cada item
+  const [tipoLimite, setTipoLimite] = useState<"NENHUM" | "VALOR" | "ITEM">("NENHUM")
 
   // Quanto cada secretaria já pediu neste contrato
   const [consumo, setConsumo] = useState<Array<{ unidade_id: string | null; pedidos: number; valor: number }>>([])
@@ -64,7 +66,8 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
     setModo(!d ? (secretarias.find((s) => s.principal) ? "TODAS" : "DONA") : contrato.atende_todas ? "TODAS" : atendidas.length > 1 ? "LISTA" : "DONA")
     setMarcadas(new Set(atendidas.map((a) => a.unidade_id)))
     setLimites(Object.fromEntries(atendidas.filter((a) => a.limite_valor != null).map((a) => [a.unidade_id, String(a.limite_valor)])))
-    setCotas(Object.fromEntries(cotasSalvas.map((c) => [`${c.item_contrato_id}|${c.unidade_id}`, String(c.quantidade)])))
+    setCotas(Object.fromEntries(cotasSalvas.map((c) => [`${c.item_contrato_id}|${c.unidade_id}`, String(c.quantidade).replace(".", ",")])))
+    setTipoLimite(cotasSalvas.length ? "ITEM" : atendidas.some((a) => a.limite_valor != null) ? "VALOR" : "NENHUM")
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aberto])
 
@@ -73,7 +76,18 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
   const somaLimites = linhas.reduce((t, s) => t + (Number(String(limites[s.id] ?? "").replace(",", ".")) || 0), 0)
 
   const somaDoItem = (itemId: string) => linhas.reduce((t, s) => t + (Number(String(cotas[`${itemId}|${s.id}`] ?? "").replace(",", ".")) || 0), 0)
-  const itemEstoura = itens.some((i) => somaDoItem(i.id) > Number(i.quantidade_contratada ?? 0) + 0.00005)
+  const itemEstoura = tipoLimite === "ITEM" && itens.some((i) => somaDoItem(i.id) > Number(i.quantidade_contratada ?? 0) + 0.00005)
+  const valorEstoura = tipoLimite === "VALOR" && valor > 0 && somaLimites > valor + 0.005
+  /** Divide o contratado de cada item em partes iguais entre as secretarias da grade (sobra fica com a primeira). */
+  const dividirIgual = () => {
+    const novo: Record<string, string> = {}
+    for (const i of itens) {
+      const total = Number(i.quantidade_contratada ?? 0); const n = linhas.length || 1
+      const parte = Math.floor((total / n) * 100) / 100
+      linhas.forEach((s, k) => { novo[`${i.id}|${s.id}`] = String(k === 0 ? Math.round((total - parte * (n - 1)) * 100) / 100 : parte).replace(".", ",") })
+    }
+    setCotas(novo)
+  }
 
   if (!secretarias.length) return null
 
@@ -82,8 +96,8 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
     try {
       const corpo = limpar ? { unidade_id: null } : {
         unidade_id: dona, atende: modo,
-        atendidas: linhas.map((s) => ({ unidade_id: s.id, limite_valor: String(limites[s.id] ?? "").trim() ? Number(String(limites[s.id]).replace(",", ".")) : null })),
-        itens: itens.flatMap((i) => linhas.map((s) => ({ item_contrato_id: i.id, unidade_id: s.id, quantidade: String(cotas[`${i.id}|${s.id}`] ?? "").trim() ? Number(String(cotas[`${i.id}|${s.id}`]).replace(",", ".")) : null }))),
+        atendidas: linhas.map((s) => ({ unidade_id: s.id, limite_valor: tipoLimite === "VALOR" && String(limites[s.id] ?? "").trim() ? Number(String(limites[s.id]).replace(",", ".")) : null })),
+        itens: tipoLimite !== "ITEM" ? [] : itens.flatMap((i) => linhas.map((s) => ({ item_contrato_id: i.id, unidade_id: s.id, quantidade: String(cotas[`${i.id}|${s.id}`] ?? "").trim() ? Number(String(cotas[`${i.id}|${s.id}`]).replace(",", ".")) : null }))),
       }
       const r = await authFetch(`${API_URL}/api/contratos/${contrato.id}/secretarias`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) })
       if (!r.ok) throw new Error((await r.json().catch(() => null))?.message || "Não foi possível salvar.")
@@ -126,7 +140,7 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
                 <ul className="space-y-1 text-sm">
                   {itens.filter((i) => cotasSalvas.some((c) => c.item_contrato_id === i.id)).map((i) => (
                     <li key={i.id}>
-                      <span className="font-medium">{String(i.descricao ?? "").slice(0, 40)}:</span>{" "}
+                      <span className="block break-words font-medium">{i.descricao}</span>
                       {cotasSalvas.filter((c) => c.item_contrato_id === i.id).map((c) => {
                         const geral = c.unidade_id === contrato.unidade_id
                         // a quantidade da dona é a geral: conta os pedidos de todas as secretarias sem linha própria no item
@@ -145,10 +159,10 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
       </CardContent>
 
       <Dialog open={aberto} onOpenChange={setAberto}>
-        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
+        <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-4xl">
           <DialogHeader>
             <DialogTitle>Secretarias do contrato</DialogTitle>
-            <DialogDescription>Quem é a dona, quem pode consumir e, se quiser, o limite de cada secretaria. O pedido de fornecimento confere as duas coisas: se o contrato atende a secretaria e se cabe no limite dela.</DialogDescription>
+            <DialogDescription>Diga de quem é o contrato, quem pode usar e se há limite para cada secretaria. O pedido de fornecimento respeita o que for definido aqui.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-2">
@@ -186,51 +200,84 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
                   </div>
                 )}
                 <div className="space-y-2">
-                  <Label>Limite por secretaria (opcional)</Label>
-                  <p className="text-xs text-muted-foreground">O orçamento de cada uma dentro deste contrato de {brl(valor)}. Em branco = sem limite próprio.</p>
-                  <ul className="space-y-1">
-                    {linhas.map((s) => (
-                      <li key={s.id} className="flex items-center gap-3">
-                        <span className="w-28 shrink-0 truncate text-sm font-medium">{s.sigla || s.nome}</span>
-                        <Input inputMode="decimal" placeholder="Sem limite" aria-label={`Limite de ${s.sigla || s.nome}`} value={limites[s.id] ?? ""} onChange={(e) => setLimites({ ...limites, [s.id]: e.target.value })} />
-                      </li>
+                  <Label>Limite de cada secretaria</Label>
+                  <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Tipo de limite">
+                    {([["NENHUM", "Sem limite", "Cada uma pede até acabar o saldo do contrato"], ["VALOR", "Em reais", "Um orçamento para cada secretaria"], ["ITEM", "Por quantidade", "Quanto de cada item cada uma pode pedir"]] as const).map(([v, nome, texto]) => (
+                      <button key={v} type="button" role="radio" aria-checked={tipoLimite === v} onClick={() => setTipoLimite(v)} disabled={v === "ITEM" && !itens.length}
+                        className={`rounded-lg border px-3 py-2 text-left text-sm disabled:opacity-50 ${tipoLimite === v ? "border-blue-600 bg-blue-50" : "border-slate-200 hover:border-slate-300"}`}>
+                        <span className="font-semibold">{nome}</span><span className="block text-xs text-muted-foreground">{texto}</span>
+                      </button>
                     ))}
-                  </ul>
-                  {somaLimites > 0 && <p className={`text-xs ${valor > 0 && somaLimites > valor + 0.005 ? "text-red-600" : "text-muted-foreground"}`}>Soma dos limites: {brl(somaLimites)}{valor > 0 && somaLimites > valor + 0.005 ? " — passa do valor do contrato" : ""}</p>}
+                  </div>
                 </div>
-                {itens.length > 0 && (
-                  <div className="space-y-2">
-                    <Label>Quantidade por item (opcional)</Label>
-                    <p className="text-xs text-muted-foreground">A secretaria com quantidade usa só a dela. As que ficarem em branco usam a quantidade da secretaria dona (a geral). Se a dona também estiver em branco naquele item, elas não pedem — só mudando aqui (remanejamento). Item todo em branco fica livre.</p>
-                    <div className="max-h-64 overflow-auto rounded border">
+
+                {tipoLimite === "VALOR" && (
+                  <div className="space-y-2 rounded-lg border bg-slate-50 p-3">
+                    <p className="text-sm">Digite o orçamento de cada secretaria. Quem ficar em branco não tem limite próprio.</p>
+                    <ul className="space-y-2">
+                      {linhas.map((s) => (
+                        <li key={s.id} className="flex items-center gap-3">
+                          <span className="w-40 shrink-0 text-sm font-medium">{s.sigla || s.nome}</span>
+                          <span className="text-sm text-muted-foreground">R$</span>
+                          <Input inputMode="decimal" placeholder="Sem limite" className="bg-white" aria-label={`Limite de ${s.sigla || s.nome}`} value={limites[s.id] ?? ""} onChange={(e) => setLimites({ ...limites, [s.id]: e.target.value })} />
+                        </li>
+                      ))}
+                    </ul>
+                    <p className={`text-sm ${valorEstoura ? "font-semibold text-red-600" : "text-muted-foreground"}`}>
+                      Distribuído: {brl(somaLimites)} de {brl(valor)}{valorEstoura ? " — passa do valor do contrato" : ""}
+                    </p>
+                  </div>
+                )}
+
+                {tipoLimite === "ITEM" && (
+                  <div className="space-y-3 rounded-lg border bg-slate-50 p-3">
+                    <div className="space-y-1 text-sm">
+                      <p>Digite quanto de cada item cada secretaria pode pedir.</p>
+                      <p className="text-muted-foreground">
+                        A coluna <b>{nomeDe(dona)} (geral)</b> é a parte de uso comum: vale para a própria {nomeDe(dona)} e para toda secretaria que ficar em branco no item.
+                        Se a geral também ficar em branco, quem não tem quantidade não consegue pedir aquele item.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="button" variant="outline" size="sm" className="bg-white" onClick={dividirIgual}>Dividir igualmente</Button>
+                      <Button type="button" variant="outline" size="sm" className="bg-white" onClick={() => setCotas({})}>Limpar tudo</Button>
+                    </div>
+                    <div className="max-h-[45vh] overflow-auto rounded border bg-white">
                       <table className="w-full text-sm">
-                        <thead className="sticky top-0 bg-slate-50 text-xs">
+                        <thead className="sticky top-0 bg-slate-100 text-xs">
                           <tr>
-                            <th className="px-2 py-1 text-left font-semibold">Item</th>
-                            <th className="px-2 py-1 text-right font-semibold">Contratado</th>
-                            {linhas.map((s) => <th key={s.id} className="px-2 py-1 text-right font-semibold">{s.sigla || s.nome}{s.id === dona ? " (geral)" : ""}</th>)}
+                            <th className="px-3 py-2 text-left font-semibold">Item</th>
+                            <th className="whitespace-nowrap px-3 py-2 text-right font-semibold">Contratado</th>
+                            {linhas.map((s) => <th key={s.id} className="whitespace-nowrap px-2 py-2 text-right font-semibold">{s.sigla || s.nome}{s.id === dona ? " (geral)" : ""}</th>)}
+                            <th className="whitespace-nowrap px-3 py-2 text-right font-semibold">Falta distribuir</th>
                           </tr>
                         </thead>
                         <tbody>
                           {itens.map((i) => {
-                            const estoura = somaDoItem(i.id) > Number(i.quantidade_contratada ?? 0) + 0.00005
+                            const total = Number(i.quantidade_contratada ?? 0)
+                            const falta = Math.round((total - somaDoItem(i.id)) * 10000) / 10000
                             return (
-                              <tr key={i.id} className="border-t">
-                                <td className="max-w-[180px] truncate px-2 py-1" title={i.descricao}>{i.descricao}</td>
-                                <td className={`whitespace-nowrap px-2 py-1 text-right ${estoura ? "font-semibold text-red-600" : ""}`}>{num(Number(i.quantidade_contratada ?? 0))}</td>
+                              <tr key={i.id} className="border-t align-top">
+                                <td className="px-3 py-2">
+                                  <span className="block break-words">{i.descricao}</span>
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2 text-right">{num(total)} <span className="text-xs text-muted-foreground">{String(i.unidade_medida ?? "").toLowerCase()}</span></td>
                                 {linhas.map((s) => (
-                                  <td key={s.id} className="px-1 py-1">
-                                    <input inputMode="decimal" aria-label={`${i.descricao} — ${s.sigla || s.nome}`} className="h-8 w-20 rounded border border-input px-2 text-right text-sm"
+                                  <td key={s.id} className="px-1 py-1.5 text-right">
+                                    <input inputMode="decimal" placeholder="—" aria-label={`${i.descricao} — ${s.sigla || s.nome}`} className="h-9 w-24 rounded border border-input px-2 text-right text-sm"
                                       value={cotas[`${i.id}|${s.id}`] ?? ""} onChange={(e) => setCotas({ ...cotas, [`${i.id}|${s.id}`]: e.target.value })} />
                                   </td>
                                 ))}
+                                <td className={`whitespace-nowrap px-3 py-2 text-right font-medium ${falta < -0.00005 ? "text-red-600" : falta > 0.00005 ? "text-amber-700" : "text-emerald-700"}`}>
+                                  {falta < -0.00005 ? `${num(-falta)} a mais` : falta > 0.00005 ? num(falta) : "Tudo distribuído"}
+                                </td>
                               </tr>
                             )
                           })}
                         </tbody>
                       </table>
                     </div>
-                    {itemEstoura && <p className="text-xs text-red-600">Há item com soma maior que o contratado.</p>}
+                    {itemEstoura && <p className="text-sm font-semibold text-red-600">Há item com mais quantidade distribuída do que o contratado.</p>}
                   </div>
                 )}
               </>
@@ -240,7 +287,7 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
             {contrato.unidade_id ? <Button variant="ghost" className="text-red-600" disabled={salvando} onClick={() => salvar(true)}>Remover secretaria</Button> : <span />}
             <div className="flex gap-2">
               <Button variant="outline" onClick={() => setAberto(false)}>Cancelar</Button>
-              <Button onClick={() => salvar()} disabled={salvando || !dona || itemEstoura || (valor > 0 && somaLimites > valor + 0.005)}>{salvando && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Salvar</Button>
+              <Button onClick={() => salvar()} disabled={salvando || !dona || itemEstoura || valorEstoura}>{salvando && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Salvar</Button>
             </div>
           </DialogFooter>
         </DialogContent>
