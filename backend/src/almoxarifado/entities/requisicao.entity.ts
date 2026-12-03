@@ -131,6 +131,10 @@ export class Requisicao {
   @Column({ type: 'varchar', nullable: true })
   codigo_setor: string | null; // Código do centro de custo
 
+  /** Secretaria (unidade do órgão) do pedido: é contra ela que o contrato confere quem atende e o limite. */
+  @Column({ type: 'uuid', nullable: true })
+  unidade_id: string | null;
+
   @Column({ type: 'varchar', nullable: true })
   local_entrega: string | null; // Onde entregar os materiais
 

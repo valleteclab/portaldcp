@@ -1000,6 +1000,16 @@ export class ContratosService implements OnModuleInit {
     });
   }
 
+  /** Quanto cada secretaria já pediu neste contrato (pedidos não negados nem cancelados). */
+  async consumoPorSecretaria(id: string): Promise<Array<{ unidade_id: string | null; pedidos: number; valor: number }>> {
+    const linhas = await this.contratoRepository.manager.query(
+      `SELECT unidade_id::text AS unidade_id, COUNT(*)::int AS pedidos, COALESCE(SUM(valor_total_estimado), 0) AS valor
+         FROM requisicoes WHERE contrato_id::text = $1 AND status::text NOT IN ('NEGADA', 'CANCELADA') GROUP BY unidade_id`,
+      [id],
+    );
+    return linhas.map((l: any) => ({ unidade_id: l.unidade_id, pedidos: Number(l.pedidos), valor: Math.round(Number(l.valor) * 100) / 100 }));
+  }
+
   /** Secretaria dona do contrato, quem ele atende e o limite (orçamento) de cada secretaria. */
   async definirSecretarias(id: string, entrada: EntradaSecretarias, usuarioId?: string, usuarioNome?: string): Promise<Contrato> {
     const contrato = await this.findOne(id);

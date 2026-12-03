@@ -36,6 +36,14 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
   const [limites, setLimites] = useState<Record<string, string>>({})
   const [salvando, setSalvando] = useState(false)
 
+  // Quanto cada secretaria já pediu neste contrato
+  const [consumo, setConsumo] = useState<Array<{ unidade_id: string | null; pedidos: number; valor: number }>>([])
+  useEffect(() => {
+    if (!contrato.unidade_id) { setConsumo([]); return }
+    authFetch(`${API_URL}/api/contratos/${contrato.id}/secretarias/consumo`).then(async (r) => setConsumo(r.ok ? await r.json() : [])).catch(() => setConsumo([]))
+  }, [contrato.id, contrato.unidade_id, contrato.secretarias_atendidas])
+  const pedidoDe = (id: string) => consumo.find((c) => c.unidade_id === id)?.valor ?? 0
+
   const nomeDe = (id?: string | null) => { const s = secretarias.find((x) => x.id === id); return s ? s.sigla || s.nome : "—" }
   const atendidas = contrato.secretarias_atendidas ?? []
   const valor = Number(contrato.valor_global) || 0
@@ -82,10 +90,20 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
               <p className="text-sm text-gray-500">Atende</p>
               <p className="font-medium">{contrato.atende_todas ? "Todas as secretarias" : atendidas.map((a) => nomeDe(a.unidade_id)).join(", ") || nomeDe(contrato.unidade_id)}</p>
             </div>
-            {atendidas.some((a) => a.limite_valor != null) && (
+            {(atendidas.some((a) => a.limite_valor != null) || consumo.some((c) => c.unidade_id)) && (
               <div>
-                <p className="text-sm text-gray-500">Limite por secretaria</p>
-                <ul className="text-sm">{atendidas.filter((a) => a.limite_valor != null).map((a) => <li key={a.unidade_id}>{nomeDe(a.unidade_id)}: <b>{brl(Number(a.limite_valor))}</b></li>)}</ul>
+                <p className="text-sm text-gray-500">Pedido por secretaria</p>
+                <ul className="space-y-1 text-sm">
+                  {secretarias.filter((s) => pedidoDe(s.id) > 0 || atendidas.some((a) => a.unidade_id === s.id && a.limite_valor != null)).map((s) => {
+                    const limite = atendidas.find((a) => a.unidade_id === s.id)?.limite_valor ?? null
+                    const usado = pedidoDe(s.id)
+                    return (
+                      <li key={s.id}>
+                        <span className="font-medium">{s.sigla || s.nome}:</span> {brl(usado)}{limite != null ? <> de <b>{brl(Number(limite))}</b> <span className={usado >= Number(limite) ? "text-red-600" : "text-gray-500"}>(restam {brl(Math.max(0, Number(limite) - usado))})</span></> : <span className="text-gray-500"> · sem limite próprio</span>}
+                      </li>
+                    )
+                  })}
+                </ul>
               </div>
             )}
           </>
@@ -97,7 +115,7 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
         <DialogContent className="max-w-xl">
           <DialogHeader>
             <DialogTitle>Secretarias do contrato</DialogTitle>
-            <DialogDescription>Quem é a dona, quem pode consumir e, se quiser, o limite de cada secretaria. Por enquanto é só registro: nada é bloqueado.</DialogDescription>
+            <DialogDescription>Quem é a dona, quem pode consumir e, se quiser, o limite de cada secretaria. O pedido de fornecimento confere as duas coisas: se o contrato atende a secretaria e se cabe no limite dela.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-2">

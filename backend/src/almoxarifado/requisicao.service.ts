@@ -1,3 +1,4 @@
+import { conferirSecretariaNoContrato, secretariaDoPedido } from './secretaria-requisicao';
 import { Injectable, NotFoundException, BadRequestException, Logger, ForbiddenException, Inject, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, In } from 'typeorm';
@@ -661,6 +662,10 @@ ${ordem.usuario_autorizador_nome || 'Gestão de Contratos'}</p>`,
         : null;
       novaOS.numeros_empenhos = dto.numeros_empenhos?.length ? JSON.stringify(dto.numeros_empenhos) : null;
 
+      // Secretaria do pedido: o contrato confere se a atende e se o pedido cabe no limite dela
+      const secretariaOS = await secretariaDoPedido(this.requisicaoRepository.manager, { orgaoId, unidadeIdInformada: dto.unidade_id, codigoSetor: dto.codigo_setor, setorNome: dto.setor_solicitante, usuarioId });
+      if (dto.contrato_id) await conferirSecretariaNoContrato(this.requisicaoRepository.manager, { contratoId: dto.contrato_id, secretaria: secretariaOS, valor: Number(novaOS.valor_total_estimado) || 0 });
+      novaOS.unidade_id = secretariaOS?.id ?? null;
       const osSalva = await this.requisicaoRepository.save(novaOS);
 
       if (dto.itens_os?.length) {
@@ -860,6 +865,10 @@ ${ordem.usuario_autorizador_nome || 'Gestão de Contratos'}</p>`,
       novaRequisicao.observacoes = dto.observacoes || null;
       novaRequisicao.numeros_empenhos = dto.numeros_empenhos?.length ? JSON.stringify(dto.numeros_empenhos) : null;
 
+      // Secretaria do pedido: o contrato confere se a atende e se o pedido cabe no limite dela
+      const secretariaReq = await secretariaDoPedido(queryRunner.manager, { orgaoId, unidadeIdInformada: dto.unidade_id, codigoSetor: dto.codigo_setor, setorNome: dto.setor_solicitante, usuarioId });
+      if (dto.contrato_id) await conferirSecretariaNoContrato(queryRunner.manager, { contratoId: dto.contrato_id, secretaria: secretariaReq, valor: Number(novaRequisicao.valor_total_estimado) || 0 });
+      novaRequisicao.unidade_id = secretariaReq?.id ?? null;
       const requisicaoSalva = await queryRunner.manager.save(novaRequisicao);
 
       // Cria itens da requisição

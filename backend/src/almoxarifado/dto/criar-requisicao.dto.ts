@@ -73,6 +73,11 @@ export class EtapaOSDto {
 }
 
 export class CriarRequisicaoDto {
+  /** Secretaria do pedido; sem ela, vale a do setor solicitante ou a do setor do usuário. */
+  @IsOptional()
+  @IsUUID()
+  unidade_id?: string;
+
   @IsOptional()
   @IsUUID()
   contrato_id?: string;
