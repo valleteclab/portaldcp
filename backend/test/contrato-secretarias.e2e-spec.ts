@@ -19,7 +19,7 @@ describe('Secretarias no setor e no contrato', () => {
     ctx = await criarApp();
     A = await criarOrgao(ctx, { nome: 'Prefeitura E2E Secretarias', modulos: [ModuloSistema.CONTRATOS, ModuloSistema.ALMOXARIFADO] });
     B = await criarOrgao(ctx, { nome: 'Outro órgão E2E Secretarias', modulos: [ModuloSistema.CONTRATOS] });
-    for (const [sigla, nome] of [['PMI', 'Prefeitura'], ['SEMSA', 'Saúde'], ['SEMED', 'Educação']]) {
+    for (const [sigla, nome] of [['PMI', 'Prefeitura'], ['SEMSA', 'Saúde'], ['SEMED', 'Educação'], ['SECULT', 'Cultura']]) {
       const r = await ctx.http().post('/api/unidades').set(bearer(A.token)).send({ orgao_id: A.id, codigo_unidade: sigla, nome, sigla });
       expect(r.status).toBe(201);
       U[sigla] = r.body.id;
@@ -139,15 +139,25 @@ describe('Secretarias no setor e no contrato', () => {
     expect(passou.body.message).toMatch(/Item "Gasolina comum": a secretaria SEMSA tem 40 neste contrato\. Já pedido: 30\. Disponível: 10\. Este pedido: 15\./);
     expect((await pedir(educacao, 5)).status).toBe(201);
     const prefeitura = (await ctx.http().post(`/api/orgaos/${A.id}/setores`).set(bearer(A.token)).send({ nome: 'Gabinete', unidade_id: U.PMI }).expect(201)).body;
+    const cultura = await setor('Almoxarifado da Cultura', 'SECULT');
+    // a prefeitura (dona) ficou sem quantidade: nem ela nem quem não tem linha própria pede
     const zerado = await pedir(prefeitura, 1);
     expect(zerado.status).toBe(400);
-    expect(zerado.body.message).toMatch(/A secretaria PMI não tem quantidade do item "Gasolina comum" neste contrato\. Só com remanejamento/);
-    // remanejamento: tira 10 da Saúde e passa para a prefeitura
+    expect(zerado.body.message).toMatch(/O item "Gasolina comum" não tem quantidade geral neste contrato, e a secretaria PMI não tem quantidade própria nele\. Só com remanejamento/);
+    expect((await pedir(cultura, 1)).body.message).toMatch(/não tem quantidade geral neste contrato, e a secretaria SECULT não tem quantidade própria/);
+    // remanejamento: tira 10 da Saúde e passa para a prefeitura — vira a quantidade GERAL
     await ctx.http().put(`/api/contratos/${contratoId}/secretarias`).set(bearer(A.token)).send({
       unidade_id: U.PMI, atende: 'TODAS',
       itens: [{ item_contrato_id: itemId, unidade_id: U.SEMSA, quantidade: 30 }, { item_contrato_id: itemId, unidade_id: U.SEMED, quantidade: 5 }, { item_contrato_id: itemId, unidade_id: U.PMI, quantidade: 10 }],
     }).expect(200);
-    expect((await pedir(prefeitura, 1)).status).toBe(201);
+    expect((await pedir(prefeitura, 4)).status).toBe(201);
+    // a Cultura não tem linha: pede da quantidade geral, junto com a prefeitura
+    expect((await pedir(cultura, 5)).status).toBe(201);
+    const geralEsgotou = await pedir(cultura, 2);
+    expect(geralEsgotou.status).toBe(400);
+    expect(geralEsgotou.body.message).toMatch(/Item "Gasolina comum": a quantidade geral do contrato, usada pela secretaria SECULT, é 10\. Já pedido: 9\. Disponível: 1\. Este pedido: 2\./);
+    // quem tem linha própria não usa a geral: a Saúde já está no limite dela (30 de 30)
+    expect((await pedir(saude, 1)).status).toBe(400);
     // a soma por item não passa do contratado
     const demais = await ctx.http().put(`/api/contratos/${contratoId}/secretarias`).set(bearer(A.token)).send({ unidade_id: U.PMI, atende: 'TODAS', itens: [{ item_contrato_id: itemId, unidade_id: U.SEMSA, quantidade: 70 }, { item_contrato_id: itemId, unidade_id: U.SEMED, quantidade: 40 }] });
     expect(demais.status).toBe(400);

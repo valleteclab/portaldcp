@@ -53,9 +53,16 @@ describe('secretarias do contrato', () => {
        { item_contrato_id: 'monitor', unidade_id: 'semsa', quantidade: 10 }, { item_contrato_id: 'monitor', unidade_id: 'semed', quantidade: 20 }, { item_contrato_id: 'monitor', unidade_id: 'pmi', quantidade: '' }],
       U, itens);
     expect(cotas).toHaveLength(5);
-    expect(cotaDoItem(cotas, 'note', 'semsa')).toBe(10);
-    expect(cotaDoItem(cotas, 'monitor', 'pmi')).toBe(0); // distribuído e a prefeitura ficou sem
-    expect(cotaDoItem(cotas, 'mouse', 'pmi')).toBeNull(); // não distribuído: livre
+    // a prefeitura (pmi) é a dona: a quantidade dela é a geral
+    expect(cotaDoItem(cotas, 'note', 'semsa', 'pmi')).toMatchObject({ quantidade: 10, geral: false });
+    expect(cotaDoItem(cotas, 'note', 'pmi', 'pmi')).toMatchObject({ quantidade: 20, geral: true, comLinha: ['semsa', 'semed'] });
+    // secretaria sem linha usa a quantidade geral da prefeitura
+    expect(cotaDoItem(cotas, 'note', 'secult', 'pmi')).toMatchObject({ quantidade: 20, geral: true });
+    // monitor: a prefeitura ficou sem, então nem ela nem quem não tem linha pede
+    expect(cotaDoItem(cotas, 'monitor', 'pmi', 'pmi')).toMatchObject({ quantidade: 0, geral: true });
+    expect(cotaDoItem(cotas, 'monitor', 'secult', 'pmi')).toMatchObject({ quantidade: 0, geral: true });
+    expect(cotaDoItem(cotas, 'monitor', 'semed', 'pmi')).toMatchObject({ quantidade: 20, geral: false });
+    expect(cotaDoItem(cotas, 'mouse', 'pmi', 'pmi')).toBeNull(); // não distribuído: livre
     expect(() => normalizarCotasItens([{ item_contrato_id: 'note', unidade_id: 'semsa', quantidade: 40 }, { item_contrato_id: 'note', unidade_id: 'semed', quantidade: 30 }], U, itens)).toThrow(/passa do contratado/);
     expect(() => normalizarCotasItens([{ item_contrato_id: 'note', unidade_id: 'outra', quantidade: 1 }], U, itens)).toThrow(/não atende/);
     expect(() => normalizarCotasItens([{ item_contrato_id: 'x', unidade_id: 'semsa', quantidade: 1 }], U, itens)).toThrow(/não é deste contrato/);

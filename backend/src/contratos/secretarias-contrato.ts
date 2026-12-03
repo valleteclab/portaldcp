@@ -61,9 +61,11 @@ export interface CotaItem { item_contrato_id: string; unidade_id: string; quanti
 
 /**
  * QUANTIDADE POR ITEM E POR SECRETARIA (a distribuição da ata). Item que tem
- * quantidade para alguma secretaria é "distribuído": quem ficou sem quantidade
- * nele não pede — só mexendo no contrato (remanejamento). Item sem linha nenhuma
- * segue livre, limitado pelo saldo do contrato e pelo limite em valor.
+ * quantidade para alguma secretaria é "distribuído": a secretaria com linha usa
+ * a dela; as demais usam a quantidade da dona (a prefeitura). Se a dona não tem
+ * quantidade naquele item, as demais não pedem — só mexendo no contrato
+ * (remanejamento). Item sem linha nenhuma segue livre, limitado pelo saldo do
+ * contrato e pelo limite em valor.
  */
 export function normalizarCotasItens(
   entrada: Array<{ item_contrato_id?: string; unidade_id?: string; quantidade?: number | string | null }> | null | undefined,
@@ -91,11 +93,27 @@ export function normalizarCotasItens(
   return lista.length ? lista : null;
 }
 
-/** Quantidade que a secretaria pode pedir do item: null = item não distribuído (livre); 0 = distribuído e ela ficou sem. */
-export function cotaDoItem(cotas: CotaItem[] | null | undefined, itemContratoId: string, unidadeId: string | null | undefined): number | null {
+/**
+ * Quantidade que vale para a secretaria no item:
+ *  - null: item não distribuído (livre);
+ *  - própria: ela tem linha no item e usa só a dela;
+ *  - geral: ela não tem linha e usa a quantidade da secretaria DONA (a
+ *    prefeitura), dividida com as outras que também não têm linha. Se a dona não
+ *    tem quantidade no item, é zero: só com remanejamento.
+ */
+export function cotaDoItem(
+  cotas: CotaItem[] | null | undefined,
+  itemContratoId: string,
+  unidadeId: string | null | undefined,
+  donaId?: string | null,
+): { quantidade: number; geral: boolean; comLinha: string[] } | null {
   const doItem = (cotas ?? []).filter((c) => c.item_contrato_id === itemContratoId);
   if (!doItem.length) return null;
-  return doItem.find((c) => c.unidade_id === unidadeId)?.quantidade ?? 0;
+  const propria = doItem.find((c) => c.unidade_id === unidadeId);
+  // quem tem linha própria fica fora da conta da quantidade geral (a dona é a própria geral)
+  const comLinha = doItem.filter((c) => c.unidade_id !== donaId).map((c) => c.unidade_id);
+  if (propria && unidadeId !== donaId) return { quantidade: propria.quantidade, geral: false, comLinha };
+  return { quantidade: doItem.find((c) => c.unidade_id === donaId)?.quantidade ?? 0, geral: true, comLinha };
 }
 
 /** A secretaria pode consumir este contrato? Contrato sem dona é do órgão inteiro. */

@@ -101,22 +101,33 @@ export async function conferirSecretariaNoContrato(
     porItem.set(i.item_contrato_id, a);
   }
   for (const [itemId, pedido] of porItem) {
-    const cota = cotaDoItem(c.secretarias_itens, itemId, p.secretaria.id);
+    const cota = cotaDoItem(c.secretarias_itens, itemId, p.secretaria.id, c.unidade_id);
     if (cota === null) continue;
     const nome = pedido.descricao.slice(0, 60) || 'este item';
-    if (cota <= 0) {
-      throw new BadRequestException(`A secretaria ${p.secretaria.nome} não tem quantidade do item "${nome}" neste contrato. Só com remanejamento no contrato.`);
-    }
-    const [{ usado }] = await manager.query(
-      `SELECT COALESCE(SUM(i.quantidade_solicitada), 0) AS usado FROM itens_requisicao i JOIN requisicoes r ON r.id = i.requisicao_id
-        WHERE r.contrato_id::text = $1 AND r.unidade_id::text = $2 AND r.status::text NOT IN ('NEGADA', 'CANCELADA') AND ($3::text IS NULL OR r.id::text <> $3) AND i.item_contrato_id::text = $4`,
-      [...fora, itemId],
-    );
-    const resta = Math.round((cota - Number(usado)) * 10000) / 10000;
-    if (pedido.quantidade > resta + 0.00005) {
+    if (cota.quantidade <= 0) {
       throw new BadRequestException(
-        `Item "${nome}": a secretaria ${p.secretaria.nome} tem ${qtd(cota)} neste contrato. Já pedido: ${qtd(Number(usado))}. Disponível: ${qtd(Math.max(0, resta))}. Este pedido: ${qtd(pedido.quantidade)}.`,
+        cota.geral
+          ? `O item "${nome}" não tem quantidade geral neste contrato, e a secretaria ${p.secretaria.nome} não tem quantidade própria nele. Só com remanejamento no contrato.`
+          : `A secretaria ${p.secretaria.nome} está com quantidade zero do item "${nome}" neste contrato. Só com remanejamento no contrato.`,
       );
+    }
+    // Própria: só os pedidos dela. Geral: os de todas as secretarias sem linha neste item (a dona incluída).
+    const [{ usado }] = cota.geral
+      ? await manager.query(
+          `SELECT COALESCE(SUM(i.quantidade_solicitada), 0) AS usado FROM itens_requisicao i JOIN requisicoes r ON r.id = i.requisicao_id
+            WHERE r.contrato_id::text = $1 AND r.status::text NOT IN ('NEGADA', 'CANCELADA') AND ($2::text IS NULL OR r.id::text <> $2) AND i.item_contrato_id::text = $3
+              AND (r.unidade_id IS NULL OR NOT (r.unidade_id::text = ANY($4::text[])))`,
+          [p.contratoId, p.excluirRequisicaoId ?? null, itemId, cota.comLinha],
+        )
+      : await manager.query(
+          `SELECT COALESCE(SUM(i.quantidade_solicitada), 0) AS usado FROM itens_requisicao i JOIN requisicoes r ON r.id = i.requisicao_id
+            WHERE r.contrato_id::text = $1 AND r.unidade_id::text = $2 AND r.status::text NOT IN ('NEGADA', 'CANCELADA') AND ($3::text IS NULL OR r.id::text <> $3) AND i.item_contrato_id::text = $4`,
+          [...fora, itemId],
+        );
+    const resta = Math.round((cota.quantidade - Number(usado)) * 10000) / 10000;
+    if (pedido.quantidade > resta + 0.00005) {
+      const de = cota.geral ? `a quantidade geral do contrato, usada pela secretaria ${p.secretaria.nome}, é ${qtd(cota.quantidade)}` : `a secretaria ${p.secretaria.nome} tem ${qtd(cota.quantidade)} neste contrato`;
+      throw new BadRequestException(`Item "${nome}": ${de}. Já pedido: ${qtd(Number(usado))}. Disponível: ${qtd(Math.max(0, resta))}. Este pedido: ${qtd(pedido.quantidade)}.`);
     }
   }
 

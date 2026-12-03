@@ -128,8 +128,11 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
                     <li key={i.id}>
                       <span className="font-medium">{String(i.descricao ?? "").slice(0, 40)}:</span>{" "}
                       {cotasSalvas.filter((c) => c.item_contrato_id === i.id).map((c) => {
-                        const usado = consumoItens.find((x) => x.item_contrato_id === i.id && x.unidade_id === c.unidade_id)?.quantidade ?? 0
-                        return `${nomeDe(c.unidade_id)} ${num(usado)} de ${num(c.quantidade)}`
+                        const geral = c.unidade_id === contrato.unidade_id
+                        // a quantidade da dona é a geral: conta os pedidos de todas as secretarias sem linha própria no item
+                        const comLinha = new Set(cotasSalvas.filter((x) => x.item_contrato_id === i.id && x.unidade_id !== contrato.unidade_id).map((x) => x.unidade_id))
+                        const usado = consumoItens.filter((x) => x.item_contrato_id === i.id && (geral ? !x.unidade_id || !comLinha.has(x.unidade_id) : x.unidade_id === c.unidade_id)).reduce((t, x) => t + x.quantidade, 0)
+                        return `${geral ? "Geral" : nomeDe(c.unidade_id)} ${num(usado)} de ${num(c.quantidade)}`
                       }).join(" · ")}
                     </li>
                   ))}
@@ -198,14 +201,14 @@ export function SecretariasDoContrato({ contrato, orgaoId, onSalvo }: { contrato
                 {itens.length > 0 && (
                   <div className="space-y-2">
                     <Label>Quantidade por item (opcional)</Label>
-                    <p className="text-xs text-muted-foreground">Quando um item tem quantidade para alguma secretaria, quem ficou em branco nele não pede — só mudando aqui (remanejamento). Item todo em branco fica livre.</p>
+                    <p className="text-xs text-muted-foreground">A secretaria com quantidade usa só a dela. As que ficarem em branco usam a quantidade da secretaria dona (a geral). Se a dona também estiver em branco naquele item, elas não pedem — só mudando aqui (remanejamento). Item todo em branco fica livre.</p>
                     <div className="max-h-64 overflow-auto rounded border">
                       <table className="w-full text-sm">
                         <thead className="sticky top-0 bg-slate-50 text-xs">
                           <tr>
                             <th className="px-2 py-1 text-left font-semibold">Item</th>
                             <th className="px-2 py-1 text-right font-semibold">Contratado</th>
-                            {linhas.map((s) => <th key={s.id} className="px-2 py-1 text-right font-semibold">{s.sigla || s.nome}</th>)}
+                            {linhas.map((s) => <th key={s.id} className="px-2 py-1 text-right font-semibold">{s.sigla || s.nome}{s.id === dona ? " (geral)" : ""}</th>)}
                           </tr>
                         </thead>
                         <tbody>
