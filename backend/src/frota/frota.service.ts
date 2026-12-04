@@ -1037,6 +1037,7 @@ export class FrotaService {
         id: c.id,
         numero_contrato: c.numero_contrato,
         posto: c.fornecedor_nome,
+        posto_cnpj: (c.fornecedor_cnpj || '').replace(/\D/g, '') || null,
         ...(secretarias.get(c.id) ?? { secretaria_sigla: null, secretaria_nome: null }),
         litros: feitas.reduce((s, r) => s + Number(r.quantidade_abastecida || 0), 0),
         valor: feitas.reduce((s, r) => s + Number(r.valor_total || 0), 0),
