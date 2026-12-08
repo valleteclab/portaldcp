@@ -29,6 +29,7 @@ import { Medicao, StatusMedicao } from './entities/medicao.entity';
 import { AnexoMedicao } from './entities/anexo-medicao.entity';
 import { ItemMedicao } from './entities/item-medicao.entity';
 import { MensagemSolicitacaoMedicao } from './entities/mensagem-solicitacao-medicao.entity';
+import { medicaoPermitidaEmContratoVencido } from './medicao-contrato-vencido.util';
 import { ItensPorMedicaoService } from './itens-por-medicao.service';
 import { conferirDiscriminacaoFechaNota } from './discriminacao-fecha-nota.util';
 import { DiscriminacaoDespesaMedicao } from './entities/discriminacao-despesa-medicao.entity';
@@ -1541,7 +1542,9 @@ export class MedicaoService {
       dados.nota_fiscal_valor = isNaN(nfVal) ? undefined : nfVal;
     }
 
-    const contrato = await this.validarContratoMedicao(contratoId);
+    const contrato = await this.validarContratoMedicao(contratoId, {
+      periodoFim: dados.periodo_fim,
+    });
     const servicoContinuado = this.isServicoContinuado(contrato);
     const usaItensCronogramaContrato =
       !servicoContinuado && (await this.usarItensCronograma(contratoId));
@@ -2123,7 +2126,9 @@ export class MedicaoService {
       );
     }
 
-    const contrato = await this.validarContratoMedicao(medicao.contrato_id);
+    const contrato = await this.validarContratoMedicao(medicao.contrato_id, {
+      periodoFim: (dados as any)?.periodo_fim ?? medicao.periodo_fim,
+    });
     const servicoContinuado = this.isServicoContinuado(contrato);
     const usaItensCronogramaContrato =
       !servicoContinuado &&
@@ -5201,7 +5206,7 @@ export class MedicaoService {
   // ============================================================================
 
   async resumoMedicoes(contratoId: string) {
-    const contrato = await this.validarContratoMedicao(contratoId);
+    const contrato = await this.validarContratoMedicao(contratoId, { somenteLeitura: true });
     const etapas = await this.listarEtapas(contratoId);
     const medicoes = await this.listarMedicoes(contratoId);
 
@@ -6758,15 +6763,26 @@ export class MedicaoService {
     );
   }
 
-  private async validarContratoMedicao(contratoId: string): Promise<Contrato> {
+  private async validarContratoMedicao(
+    contratoId: string,
+    opcoes: { periodoFim?: string | Date | null; somenteLeitura?: boolean } = {},
+  ): Promise<Contrato> {
     const contrato = await this.contratoRepository.findOne({
       where: { id: contratoId },
     });
     if (!contrato) throw new NotFoundException('Contrato não encontrado');
 
+    // Vencido/encerrado: consultar sempre pode; medir, só serviço prestado até
+    // o fim da vigência (medicao-contrato-vencido.util)
+    const POR_VIGENCIA: StatusContrato[] = [StatusContrato.VENCIDO, StatusContrato.ENCERRADO];
+    if (POR_VIGENCIA.includes(contrato.status)) {
+      if (!opcoes.somenteLeitura) {
+        const decisao = medicaoPermitidaEmContratoVencido(contrato, opcoes.periodoFim);
+        if (!decisao.permitido) throw new BadRequestException(decisao.motivo);
+      }
+    }
+
     const STATUS_BLOQUEADOS: StatusContrato[] = [
-      StatusContrato.VENCIDO,
-      StatusContrato.ENCERRADO,
       StatusContrato.RESCINDIDO,
       StatusContrato.CANCELADO,
       StatusContrato.SUSPENSO,
