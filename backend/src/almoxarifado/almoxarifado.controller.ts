@@ -306,6 +306,18 @@ export class AlmoxarifadoController {
     return this.requisicaoService.findPendentesAutorizacao(orgaoId);
   }
 
+  /** De qual secretaria será o pedido e se o contrato a atende — conferido antes de salvar. */
+  @Get('requisicoes/secretaria-do-pedido')
+  async secretariaDoPedido(
+    @Req() request: { user: JwtPayload },
+    @Query('contrato_id', ParseUUIDPipe) contratoId: string,
+    @Query('codigo_setor') codigoSetor?: string,
+    @Query('setor') setor?: string,
+    @Query('unidade_id') unidadeId?: string,
+  ) {
+    return this.requisicaoService.situacaoSecretaria(this.getOrgaoId(request.user), { contratoId, unidadeIdInformada: unidadeId || null, codigoSetor, setorNome: setor, usuarioId: request.user.sub });
+  }
+
   @Get('requisicoes/estatisticas')
   async getEstatisticasRequisicoes(@Req() request: { user: JwtPayload }) {
     const orgaoId = this.getOrgaoId(request.user);
