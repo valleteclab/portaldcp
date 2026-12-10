@@ -79,6 +79,63 @@ export async function secretariaDoUsuario(manager: EntityManager, usuarioId: str
   return { todas: false, secretaria: dele };
 }
 
+export type SituacaoSecretaria = {
+  /** O contrato é controlado por secretaria? */
+  exige: boolean;
+  contrato: string | null;
+  secretaria: { id: string; nome: string } | null;
+  /** Quem pode pedir por qualquer secretaria (administrador, login do órgão, prefeitura) escolhe na tela. */
+  pode_escolher: boolean;
+  /** As secretarias que este contrato atende — as opções de quem pode escolher. */
+  secretarias: Array<{ id: string; nome: string }>;
+  problema: 'SEM_SECRETARIA' | 'NAO_ATENDE' | 'OUTRA_SECRETARIA' | null;
+  mensagem: string | null;
+};
+
+/**
+ * A mesma conferência de secretaria que o pedido sofre ao ser salvo, só que
+ * ANTES: a tela chama ao escolher o contrato e o setor, para a pessoa não
+ * preencher tudo e descobrir no fim. Não confere limite nem quantidade (dependem
+ * dos itens); isso continua em `conferirSecretariaNoContrato`.
+ */
+export async function situacaoSecretariaNoContrato(
+  manager: EntityManager,
+  p: { orgaoId: string; contratoId: string; unidadeIdInformada?: string | null; codigoSetor?: string | null; setorNome?: string | null; usuarioId?: string | null },
+): Promise<SituacaoSecretaria> {
+  const [c] = await manager.query(
+    `SELECT numero_contrato, unidade_id::text AS unidade_id, atende_todas, secretarias_atendidas FROM contratos WHERE id::text = $1 AND orgao_id::text = $2`,
+    [p.contratoId, p.orgaoId],
+  );
+  if (!c?.unidade_id) return { exige: false, contrato: c?.numero_contrato ?? null, secretaria: null, pode_escolher: false, secretarias: [], problema: null, mensagem: null };
+  const secretaria = await secretariaDoPedido(manager, { orgaoId: p.orgaoId, unidadeIdInformada: p.unidadeIdInformada, codigoSetor: p.codigoSetor, setorNome: p.setorNome, usuarioId: p.usuarioId });
+  const pode_escolher = (await secretariaDoUsuario(manager, p.usuarioId)).todas;
+  const todas: Array<{ id: string; nome: string }> = pode_escolher
+    ? await manager.query(`SELECT id::text AS id, COALESCE(NULLIF(sigla, ''), nome) AS nome FROM unidades_orgao WHERE orgao_id::text = $1 ORDER BY 2`, [p.orgaoId])
+    : [];
+  const base = { exige: true, contrato: c.numero_contrato as string, secretaria, pode_escolher, secretarias: todas.filter((u) => secretariaAtendida(c, u.id)) };
+  if (!secretaria) {
+    const setor = (p.setorNome ?? '').trim();
+    const oQueFazer = pode_escolher
+      ? 'Escolha abaixo de qual secretaria é este pedido.'
+      : 'Escolha um setor de uma secretaria ou peça ao administrador para ligar este setor à secretaria dele (Configurações > Setores).';
+    return {
+      ...base,
+      problema: 'SEM_SECRETARIA',
+      mensagem: setor
+        ? `O contrato ${c.numero_contrato} é controlado por secretaria, e o setor "${setor}" não está ligado a nenhuma. ${oQueFazer}`
+        : `O contrato ${c.numero_contrato} é controlado por secretaria. ${pode_escolher ? oQueFazer : 'Escolha um setor ligado a uma secretaria.'}`,
+    };
+  }
+  if (!secretariaAtendida(c, secretaria.id)) {
+    return { ...base, problema: 'NAO_ATENDE', mensagem: `O contrato ${c.numero_contrato} não atende a secretaria ${secretaria.nome}. ${pode_escolher ? 'Escolha uma das secretarias atendidas.' : 'Escolha outro contrato ou um setor de uma secretaria atendida.'}` };
+  }
+  const quem = await podePedirPela(manager, p.usuarioId, secretaria.id);
+  if (!quem.pode) {
+    return { ...base, problema: 'OUTRA_SECRETARIA', mensagem: `Você é da secretaria ${quem.dele} e não pode fazer pedido pela secretaria ${secretaria.nome}.` };
+  }
+  return { ...base, problema: null, mensagem: null };
+}
+
 const qtd = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 4 });
 
 /**

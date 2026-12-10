@@ -120,6 +120,30 @@ describe('Secretarias no setor e no contrato', () => {
     expect(semSecretaria.body.message).toMatch(/controlado por secretaria e o pedido não tem secretaria/);
     expect((await pedir(educacao, 1)).status).toBe(201);
 
+    // a tela pergunta ANTES de salvar: mesma resposta, já com o nome do setor
+    const antes = (q: Record<string, string>) => ctx.http().get('/api/almoxarifado/requisicoes/secretaria-do-pedido').query({ contrato_id: contratoId, ...q }).set(bearer(A.token));
+    const semSetor = await antes({ setor: 'Gabinete' }).expect(200);
+    expect(semSetor.body).toMatchObject({ exige: true, secretaria: null, problema: 'SEM_SECRETARIA' });
+    expect(semSetor.body.mensagem).toMatch(/setor "Gabinete" não está ligado a nenhuma/);
+    const prevSaude = await antes({ setor: saude.nome, codigo_setor: saude.codigo }).expect(200);
+    expect(prevSaude.body).toMatchObject({ exige: true, problema: 'NAO_ATENDE', secretaria: { id: U.SEMSA } });
+    const prevEducacao = await antes({ setor: educacao.nome, codigo_setor: educacao.codigo }).expect(200);
+    expect(prevEducacao.body).toMatchObject({ exige: true, problema: null, mensagem: null, secretaria: { id: U.SEMED } });
+    // o login do órgão pode pedir por qualquer secretaria: recebe as atendidas e escolhe
+    expect(semSetor.body).toMatchObject({ pode_escolher: true, secretarias: [{ id: U.SEMED }] });
+    expect(semSetor.body.mensagem).toMatch(/Escolha abaixo de qual secretaria/);
+    const escolhida = await antes({ setor: 'Gabinete', unidade_id: U.SEMED }).expect(200);
+    expect(escolhida.body).toMatchObject({ problema: null, secretaria: { id: U.SEMED } });
+    const pedidoEscolhido = await ctx.http().post('/api/almoxarifado/requisicoes').set(bearer(A.token)).send({
+      contrato_id: contratoId, tipo: 'MATERIAL', setor_solicitante: 'Gabinete', unidade_id: U.SEMED, justificativa: 'Abastecimento da frota',
+      itens: [{ item_contrato_id: itemId, numero_item: 1, descricao: 'Gasolina comum', unidade_medida: 'LITRO', quantidade_solicitada: 1, valor_unitario: 10 }],
+    });
+    expect(pedidoEscolhido.status).toBe(201);
+    expect(pedidoEscolhido.body.unidade_id).toBe(U.SEMED);
+    // contrato de outro órgão não é revelado
+    const deOutroOrgao = await ctx.http().get('/api/almoxarifado/requisicoes/secretaria-do-pedido').query({ contrato_id: contratoId }).set(bearer(B.token));
+    if (deOutroOrgao.status === 200) expect(deOutroOrgao.body).toMatchObject({ exige: false, contrato: null });
+
     // contrato geral também exige secretaria no pedido: o "geral" é o da prefeitura
     await ctx.http().put(`/api/contratos/${contratoId}/secretarias`).set(bearer(A.token)).send({ unidade_id: U.PMI, atende: 'TODAS' }).expect(200);
     expect((await pedir(null, 1)).status).toBe(400);
