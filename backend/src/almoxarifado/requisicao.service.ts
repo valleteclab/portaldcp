@@ -3287,7 +3287,11 @@ ${ordem.usuario_autorizador_nome || 'Gestão de Contratos'}</p>`,
   /**
    * Remove um item avulso da requisição/OS
    */
-  async removerItemAvulso(requisicaoId: string, itemId: string): Promise<Requisicao> {
+  async removerItemAvulso(
+    requisicaoId: string,
+    itemId: string,
+    usuario?: { id?: string; nome?: string },
+  ): Promise<Requisicao> {
     const requisicao = await this.requisicaoRepository.findOne({
       where: { id: requisicaoId },
     });
@@ -3317,27 +3321,24 @@ ${ordem.usuario_autorizador_nome || 'Gestão de Contratos'}</p>`,
       throw new NotFoundException('Item não encontrado na requisição');
     }
 
+    // Medições ativas desta OS que já mediram o item. A OS é soberana: o órgão
+    // pode tirar o item mesmo assim (medição aprovada volta para correção, a
+    // contabilidade é manual) — a medição não muda e o fato fica no histórico.
+    let medicoesQueMediram: number[] = [];
     if (item.item_cronograma_id) {
-      // Item do contrato: só não pode sair se alguma medição ativa vinculada à
-      // OS já mediu ESTE item (o saldo comprometido volta ao contrato)
-      const medicoesDoItem: Array<{ count: string }> =
+      const linhas: Array<{ numero_medicao: number }> =
         await this.requisicaoItemOSRepository.manager.query(
-          `SELECT COUNT(*) AS count
+          `SELECT DISTINCT m.numero_medicao
            FROM medicoes m
            JOIN itens_medicao_item imi ON imi.medicao_id = m.id
            WHERE m.requisicao_id = $1
-             -- medição não tem status CANCELADA: comparar o enum com esse
-             -- texto fazia o Postgres recusar a consulta (erro 500 ao excluir
-             -- item da OS-0417/2026); devolvida e rejeitada não contam
+             -- medição não tem status CANCELADA (o enum recusava a comparação)
              AND m.status::text NOT IN ('DEVOLVIDA','REJEITADA')
-             AND imi.item_cronograma_id = $2`,
+             AND imi.item_cronograma_id = $2
+           ORDER BY m.numero_medicao`,
           [requisicaoId, item.item_cronograma_id],
         );
-      if (Number(medicoesDoItem?.[0]?.count || 0) > 0) {
-        throw new BadRequestException(
-          'Este item do contrato já foi medido em medição vinculada a esta OS — devolva/exclua a medição antes de removê-lo',
-        );
-      }
+      medicoesQueMediram = linhas.map((l) => Number(l.numero_medicao));
       const totalItens = await this.requisicaoItemOSRepository.count({
         where: { requisicao_id: requisicaoId },
       });
@@ -3352,6 +3353,23 @@ ${ordem.usuario_autorizador_nome || 'Gestão de Contratos'}</p>`,
     this.logger.log(
       `Item ${item.item_cronograma_id ? 'do contrato' : 'avulso'} removido da requisição ${requisicao.numero}: ${item.descricao_avulso || item.item_cronograma_id}`,
     );
+
+    if (medicoesQueMediram.length > 0) {
+      const itemCron = await this.itemCronogramaRepository.findOne({ where: { id: item.item_cronograma_id! } });
+      const nomeItem = itemCron ? `item ${itemCron.numero_item} (${itemCron.descricao})` : 'item do contrato';
+      const lista = medicoesQueMediram.map((n) => `${n}ª`).join(', ');
+      await this.historicoRequisicaoRepository.save(
+        this.historicoRequisicaoRepository.create({
+          requisicao_id: requisicaoId,
+          tipo_acao: 'ITEM_ALTERADO',
+          descricao: `${nomeItem} removido da OS, já medido na ${lista} medição — a medição não foi alterada`,
+          detalhes: `Quantidade na OS: ${Number(item.quantidade_solicitada)}`,
+          usuario_id: usuario?.id ?? null,
+          usuario_nome: usuario?.nome ?? null,
+          data_evento: new Date(),
+        }),
+      );
+    }
 
     await this.recalcularValorTotalOS(requisicaoId);
     return this.findOne(requisicaoId);
