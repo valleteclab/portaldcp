@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SystemConfigService } from '../system-config/system-config.service';
+import { chamarChatIa, PedidoChat } from '../ia/chat-ia.util';
 import { UsuariosService } from '../usuarios/usuarios.service';
 import { RequisicaoService } from '../almoxarifado/requisicao.service';
 import { ItemContratoService } from '../almoxarifado/item-contrato.service';
@@ -45,7 +46,6 @@ export interface ChatResult {
 @Injectable()
 export class AgenteTarefasService {
   private readonly logger = new Logger(AgenteTarefasService.name);
-  private readonly apiUrl = 'https://openrouter.ai/api/v1/chat/completions';
   private readonly defaultModel = 'anthropic/claude-3.5-sonnet';
 
   constructor(
@@ -60,6 +60,10 @@ export class AgenteTarefasService {
 
   private async getApiKey(): Promise<string> {
     const iaConfig = await this.systemConfigService.getIaConfig();
+    if (iaConfig.provedor === 'ANTHROPIC') {
+      if (iaConfig.anthropicApiKey) return iaConfig.anthropicApiKey;
+      throw new Error('API Key da Anthropic não configurada.');
+    }
     if (iaConfig.apiKey) return iaConfig.apiKey;
     const key = this.configService.get<string>('OPENROUTER_API_KEY');
     if (!key) throw new Error('API Key de IA não configurada.');
@@ -856,16 +860,8 @@ Hoje é: ${new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo
       body.tool_choice = 'auto';
     }
 
-    const response = await fetch(this.apiUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': 'https://portaldcp.com.br',
-        'X-Title': 'Portal DCP',
-      },
-      body: JSON.stringify(body),
-    });
+    // OpenRouter ou Anthropic, conforme o Admin (a conversão das ferramentas fica em chamarChatIa)
+    const response = await chamarChatIa(await this.systemConfigService.getConfigChatIa(), body as PedidoChat);
 
     if (!response.ok) {
       const error = await response.text();

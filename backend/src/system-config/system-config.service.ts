@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { SystemConfig } from './entities/system-config.entity';
 import { encryptText, decryptTextOrNull } from '../common/crypto.util';
+import { ConfigChatIa } from '../ia/chat-ia.util';
 
 @Injectable()
 export class SystemConfigService {
@@ -158,21 +159,44 @@ export class SystemConfigService {
 
   // ============ CONFIGURAÇÃO DE IA ============
 
+  /**
+   * `modelo`/`apiKey` são do OpenRouter (a pesquisa de preços usa sempre o
+   * OpenRouter, pela busca web do Perplexity). `provedor` diz por onde vão as
+   * demais chamadas de IA; a Anthropic usa `anthropicApiKey`/`anthropicModelo`.
+   */
   async getIaConfig(): Promise<{
+    provedor: 'OPENROUTER' | 'ANTHROPIC';
     modelo: string;
     apiKey: string | null;
     configurado: boolean;
+    anthropicModelo: string;
+    anthropicApiKey: string | null;
+    anthropicConfigurado: boolean;
   }> {
     const modelo = await this.getValue('IA_MODELO') || 'anthropic/claude-3.5-sonnet';
     const apiKeyEncrypted = await this.getValue('IA_API_KEY');
+    const anthropicEncrypted = await this.getValue('IA_ANTHROPIC_API_KEY');
+    const anthropicApiKey =
+      (anthropicEncrypted ? this.decryptText(anthropicEncrypted) : null) || process.env.ANTHROPIC_API_KEY || null;
     return {
+      provedor: (await this.getValue('IA_PROVEDOR')) === 'ANTHROPIC' ? 'ANTHROPIC' : 'OPENROUTER',
       modelo,
       apiKey: apiKeyEncrypted ? this.decryptText(apiKeyEncrypted) : null,
       configurado: !!apiKeyEncrypted,
+      anthropicModelo:
+        (await this.getValue('IA_ANTHROPIC_MODELO')) || process.env.ANTHROPIC_MODELO || 'claude-haiku-5-5',
+      anthropicApiKey,
+      anthropicConfigurado: !!anthropicApiKey,
     };
   }
 
-  async setIaConfig(config: { modelo?: string; api_key?: string }): Promise<void> {
+  async setIaConfig(config: {
+    modelo?: string;
+    api_key?: string;
+    provedor?: string;
+    anthropic_modelo?: string;
+    anthropic_api_key?: string;
+  }): Promise<void> {
     if (config.modelo !== undefined) {
       await this.setValue('IA_MODELO', config.modelo, 'Modelo de IA (ex: anthropic/claude-3.5-sonnet, openai/gpt-4o)');
     }
@@ -180,6 +204,30 @@ export class SystemConfigService {
       const encrypted = this.encryptText(config.api_key);
       await this.setValue('IA_API_KEY', encrypted, 'API Key OpenRouter (criptografada)');
     }
+    if (config.provedor !== undefined) {
+      if (config.provedor !== 'OPENROUTER' && config.provedor !== 'ANTHROPIC') {
+        throw new Error('Provedor de IA inválido');
+      }
+      await this.setValue('IA_PROVEDOR', config.provedor, 'Provedor das chamadas de IA (OPENROUTER ou ANTHROPIC)');
+    }
+    if (config.anthropic_modelo !== undefined && config.anthropic_modelo.trim() !== '') {
+      await this.setValue('IA_ANTHROPIC_MODELO', config.anthropic_modelo.trim(), 'Modelo da Anthropic (ex: claude-haiku-5-5)');
+    }
+    if (config.anthropic_api_key !== undefined && config.anthropic_api_key !== '') {
+      const encrypted = this.encryptText(config.anthropic_api_key.trim());
+      await this.setValue('IA_ANTHROPIC_API_KEY', encrypted, 'API Key Anthropic (criptografada)');
+    }
+  }
+
+  /** Configuração pronta para chamarChatIa (ia/chat-ia.util.ts) */
+  async getConfigChatIa(): Promise<ConfigChatIa> {
+    const cfg = await this.getIaConfig();
+    return {
+      provedor: cfg.provedor,
+      openRouterApiKey: cfg.apiKey || process.env.OPENROUTER_API_KEY || null,
+      anthropicApiKey: cfg.anthropicApiKey,
+      anthropicModelo: cfg.anthropicModelo,
+    };
   }
 
   // ============ WHATSAPP GLOBAL (FALLBACK) ============
