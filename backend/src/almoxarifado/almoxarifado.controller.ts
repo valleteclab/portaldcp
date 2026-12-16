@@ -373,7 +373,11 @@ export class AlmoxarifadoController {
   ) {
     const orgaoId = this.getOrgaoId(request.user);
     await this.requisicaoService.validarOrgaoRequisicao(id, orgaoId);
-    return this.requisicaoService.removerItemAvulso(id, itemId);
+    const usuario = await this.usuarioRepository.findOne({ where: { id: request.user.sub } });
+    return this.requisicaoService.removerItemAvulso(id, itemId, {
+      id: request.user.sub,
+      nome: usuario?.nome || request.user.email,
+    });
   }
 
   @Get('requisicoes/:id/itens-avulsos')
