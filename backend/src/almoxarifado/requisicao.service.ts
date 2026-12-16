@@ -3317,7 +3317,10 @@ ${ordem.usuario_autorizador_nome || 'Gestão de Contratos'}</p>`,
            FROM medicoes m
            JOIN itens_medicao_item imi ON imi.medicao_id = m.id
            WHERE m.requisicao_id = $1
-             AND m.status NOT IN ('DEVOLVIDA','CANCELADA')
+             -- medição não tem status CANCELADA: comparar o enum com esse
+             -- texto fazia o Postgres recusar a consulta (erro 500 ao excluir
+             -- item da OS-0417/2026); devolvida e rejeitada não contam
+             AND m.status::text NOT IN ('DEVOLVIDA','REJEITADA')
              AND imi.item_cronograma_id = $2`,
           [requisicaoId, item.item_cronograma_id],
         );
