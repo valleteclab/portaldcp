@@ -112,6 +112,11 @@ export default function ReqTokenPage() {
           return
         }
         const data = await res.json()
+        // Veio do QR Code (?posto=1): vai direto ao portal do posto do contrato, que confere e registra
+        if (data.posto_slug && data.status === 'AUTORIZADO' && new URLSearchParams(window.location.search).get('posto') === '1') {
+          window.location.replace(`/frota/posto/${data.posto_slug}?req=${token}`)
+          return
+        }
         setRequisicao(data)
         setQtdAbastecida(parseFloat(data.quantidade_autorizada) > 0 ? String(parseFloat(data.quantidade_autorizada)) : '')
       } catch (e) {
@@ -355,7 +360,7 @@ export default function ReqTokenPage() {
             {isAutorizado && origin && (
               <>
                 <QrCodeImg
-                  value={`${origin}/frota/req/${token}`}
+                  value={`${origin}/frota/req/${token}?posto=1`}
                   size={200}
                   alt="QR Code de verificação"
                   style={{ width: 200, height: 200, maxWidth: '100%', border: '3px solid #e2e8f0', borderRadius: '12px', background: '#fff' }}
