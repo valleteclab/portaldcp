@@ -12,6 +12,7 @@ interface RequisicaoPublica {
   id: string
   codigo: string
   codigo_posto?: string
+  posto_slug?: string | null
   solicitante_nome: string
   solicitante_cargo: string
   veiculo_placa: string
@@ -233,6 +234,14 @@ export default function ReqTokenPage() {
           >
             🖨️ Imprimir / Salvar PDF
           </button>
+          {isAutorizado && !postoToken && requisicao.posto_slug && (
+            <a
+              href={`/frota/posto/${requisicao.posto_slug}?req=${token}`}
+              style={{ padding: '0.5rem 1.25rem', background: '#22c55e', borderRadius: '8px', color: '#fff', fontSize: '0.875rem', fontWeight: 600, textDecoration: 'none' }}
+            >
+              ⛽ Sou do posto: registrar abastecimento
+            </a>
+          )}
           {isAutorizado && postoToken && !mostrandoFormConfirmacao && (
             <button
               onClick={() => setMostrandoFormConfirmacao(true)}

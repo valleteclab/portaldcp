@@ -231,6 +231,16 @@ export default function PostoPage() {
     }
   }
 
+  // Chegou pelo QR Code da requisição (?req=token): depois de entrar, já abre a requisição
+  useEffect(() => {
+    if (tela !== 'painel' || typeof window === 'undefined') return
+    const tokenQr = new URLSearchParams(window.location.search).get('req')
+    if (!tokenQr || !/^[a-fA-F0-9]{64}$/.test(tokenQr)) return
+    window.history.replaceState(null, '', window.location.pathname)
+    setTab('registrar')
+    buscarPorToken(tokenQr)
+  }, [tela, buscarPorToken])
+
   const handleQrScan = useCallback((tokenQr: string) => {
     setMostrandoScanner(false)
     buscarPorToken(tokenQr)

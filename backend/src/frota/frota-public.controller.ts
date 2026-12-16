@@ -163,6 +163,8 @@ export class FrotaPublicController {
       token_expiry: r.token_expiry,
       orgao_nome: r.orgao_nome,
       orgao_logo: r.orgao_logo,
+      // Para a página do QR levar o frentista ao portal do posto deste contrato
+      posto_slug: await this.frotaService.slugDoPostoDoContrato(r.orgao_id, r.contrato_id),
     };
   }
 

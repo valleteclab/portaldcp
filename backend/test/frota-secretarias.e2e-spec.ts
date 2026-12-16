@@ -17,6 +17,7 @@ describe('Frota: contratos por secretaria e posto por CNPJ', () => {
   const U: Record<string, string> = {};
   const F: Record<string, string> = {}; // contratos de frota
   const tok: Record<string, string> = {};
+  const slugPosto: Record<string, string> = {};
   const api = () => ctx.http();
   const org = () => bearer(O.token);
 
@@ -62,6 +63,7 @@ describe('Frota: contratos por secretaria e posto por CNPJ', () => {
     const pFilial = await cred({ tipo: 'POSTO', nome: 'Posto Filial', codigo_acesso: 'PFIL', contrato_id: F.semsaFilial });
     tok.saude = await entrar('auth-vereador', sSaude.url_slug); tok.educ = await entrar('auth-vereador', sEduc.url_slug);
     tok.cult = await entrar('auth-vereador', sCult.url_slug); tok.sem = await entrar('auth-vereador', sSem.url_slug);
+    slugPosto.matriz = pMatriz.url_slug; slugPosto.filial = pFilial.url_slug;
     tok.matriz = await entrar('auth-posto', pMatriz.url_slug); tok.filial = await entrar('auth-posto', pFilial.url_slug);
     expect(Object.values(tok).every(Boolean)).toBe(true);
   });
@@ -144,6 +146,15 @@ describe('Frota: contratos por secretaria e posto por CNPJ', () => {
     expect((await verificar('matriz', daEducNaFilial.codigo)).status).toBe(404);
     expect((await verificar('filial', daEducNaFilial.codigo)).status).toBe(200);
     expect((await verificar('filial', daSaudeNaMatriz.codigo)).status).toBe(404);
+
+    // o QR Code da requisição leva ao portal do posto do contrato dela (mesmo CNPJ, ainda que o acesso seja de outro contrato)
+    const pelaQr = async (id: string) => {
+      const [{ token_acesso }] = await ctx.dataSource.query(`SELECT token_acesso FROM frota_requisicoes_abastecimento WHERE id = $1`, [id]);
+      return (await api().get(`/api/frota-pub/req/${token_acesso}`).expect(200)).body.posto_slug;
+    };
+    expect(await pelaQr(daSaudeNaMatriz.id)).toBe(slugPosto.matriz);
+    expect(await pelaQr(daCulturaNaMatriz.id)).toBe(slugPosto.matriz);
+    expect(await pelaQr(daEducNaFilial.id)).toBe(slugPosto.filial);
 
     // abastecer baixa o item certo do contrato certo, pelo preço dele
     const conf = await api().put(`/api/frota-pub/posto/confirmar/${daSaudeNaMatriz.id}`).set(bearer(tok.matriz)).send({ quantidade_abastecida: 4, codigo_posto: daSaudeNaMatriz.codigo });
