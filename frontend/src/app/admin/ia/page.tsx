@@ -60,20 +60,39 @@ const MODELOS_DISPONIVEIS = [
   // NOTA: nvidia/llama-nemotron-embed-vl-1b-v2:free é modelo de EMBEDDINGS, não de chat - removido
 ]
 
+// Modelos da API direta da Anthropic (identificador sem o prefixo "anthropic/")
+const MODELOS_ANTHROPIC = [
+  { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 — Mais econômico', descricao: 'Rápido e barato. Bom para a maior parte do sistema: leitura de NF, medição, rascunhos.' },
+  { value: 'claude-sonnet-5', label: 'Claude Sonnet 5 — Equilíbrio', descricao: 'Mais preciso em contratos longos e documentos da fase interna. Custo intermediário.' },
+  { value: 'claude-opus-5-5', label: 'Claude Opus 5.5 — Mais preciso', descricao: 'Maior qualidade, custo mais alto. Gasta o crédito mensal bem mais rápido.' },
+  { value: 'claude-haiku-4-5', label: 'Claude Haiku 4.5', descricao: 'Geração anterior do Haiku.' },
+]
+
+type Provedor = 'ANTHROPIC' | 'OPENROUTER'
+
 export default function IaConfigPage() {
+  const [provedor, setProvedor] = useState<Provedor>('OPENROUTER')
   const [modelo, setModelo] = useState('anthropic/claude-3.5-sonnet')
   const [apiKey, setApiKey] = useState('')
   const [mostrarKey, setMostrarKey] = useState(false)
   const [configurado, setConfigurado] = useState(false)
+  const [anthropicModelo, setAnthropicModelo] = useState('claude-haiku-5-5')
+  const [anthropicKey, setAnthropicKey] = useState('')
+  const [mostrarAnthropicKey, setMostrarAnthropicKey] = useState(false)
+  const [anthropicConfigurado, setAnthropicConfigurado] = useState(false)
   const [salvando, setSalvando] = useState(false)
+  const [testando, setTestando] = useState(false)
   const [mensagem, setMensagem] = useState<{ tipo: 'success' | 'error'; texto: string } | null>(null)
 
   useEffect(() => {
     adminFetch('/api/system-config/ia')
       .then(r => r.json())
       .then(data => {
+        setProvedor(data.provedor === 'ANTHROPIC' ? 'ANTHROPIC' : 'OPENROUTER')
         setModelo(data.modelo || 'anthropic/claude-3.5-sonnet')
         setConfigurado(data.configurado)
+        setAnthropicModelo(data.anthropic_modelo || 'claude-haiku-5-5')
+        setAnthropicConfigurado(!!data.anthropic_configurado)
       })
       .catch(() => {})
   }, [])
@@ -82,8 +101,12 @@ export default function IaConfigPage() {
     setSalvando(true)
     setMensagem(null)
     try {
-      const body: any = { modelo }
+      if (provedor === 'ANTHROPIC' && !anthropicConfigurado && !anthropicKey.trim()) {
+        throw new Error('Informe a API Key da Anthropic antes de escolhê-la como provedor.')
+      }
+      const body: any = { provedor, modelo, anthropic_modelo: anthropicModelo }
       if (apiKey.trim()) body.api_key = apiKey.trim()
+      if (anthropicKey.trim()) body.anthropic_api_key = anthropicKey.trim()
 
       const res = await adminFetch('/api/system-config/ia', {
         method: 'PUT',
@@ -94,8 +117,10 @@ export default function IaConfigPage() {
       if (!res.ok) throw new Error(json.message || 'Erro ao salvar')
 
       setMensagem({ tipo: 'success', texto: 'Configurações de IA salvas com sucesso!' })
-      setApiKey('')
       if (apiKey.trim()) setConfigurado(true)
+      if (anthropicKey.trim()) setAnthropicConfigurado(true)
+      setApiKey('')
+      setAnthropicKey('')
     } catch (err: any) {
       setMensagem({ tipo: 'error', texto: err.message })
     } finally {
@@ -103,7 +128,61 @@ export default function IaConfigPage() {
     }
   }
 
+  // Testa o que está SALVO (salve antes de testar uma troca)
+  const testar = async () => {
+    setTestando(true)
+    setMensagem(null)
+    try {
+      const res = await adminFetch('/api/system-config/ia/testar', { method: 'POST' })
+      const json = await res.json()
+      const nome = json.provedor === 'ANTHROPIC' ? 'Anthropic' : 'OpenRouter'
+      if (json.ok) {
+        setMensagem({ tipo: 'success', texto: `${nome} respondeu em ${(json.tempo_ms / 1000).toFixed(1)} s — modelo ${json.modelo}.` })
+      } else {
+        setMensagem({ tipo: 'error', texto: `${nome} não respondeu: ${json.mensagem || 'erro desconhecido'}` })
+      }
+    } catch (err: any) {
+      setMensagem({ tipo: 'error', texto: err.message })
+    } finally {
+      setTestando(false)
+    }
+  }
+
   const modeloAtual = MODELOS_DISPONIVEIS.find(m => m.value === modelo)
+  const anthropicModeloAtual = MODELOS_ANTHROPIC.find(m => m.value === anthropicModelo)
+
+  const campoChave = (
+    valor: string,
+    setValor: (v: string) => void,
+    mostrar: boolean,
+    setMostrar: (v: boolean) => void,
+    jaConfigurada: boolean,
+    exemplo: string,
+  ) => (
+    <div className="relative">
+      <Input
+        type={mostrar ? 'text' : 'password'}
+        value={valor}
+        onChange={e => setValor(e.target.value)}
+        placeholder={jaConfigurada ? '••••••••••••••• (deixe em branco para manter)' : exemplo}
+        className="pr-10"
+        autoComplete="off"
+      />
+      <button
+        type="button"
+        onClick={() => setMostrar(!mostrar)}
+        className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+      >
+        {mostrar ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+      </button>
+    </div>
+  )
+
+  const seloChave = (ok: boolean) => (
+    <Badge className={ok ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}>
+      {ok ? <><CheckCircle className="w-3.5 h-3.5 mr-1" />Chave configurada</> : <><AlertTriangle className="w-3.5 h-3.5 mr-1" />Sem chave</>}
+    </Badge>
+  )
 
   return (
     <div className="p-6 max-w-3xl">
@@ -113,100 +192,122 @@ export default function IaConfigPage() {
         </div>
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Configuração de IA</h1>
-          <p className="text-sm text-gray-500">Configure o modelo de IA e a API Key para usar os recursos de inteligência artificial</p>
+          <p className="text-sm text-gray-500">Escolha o provedor, o modelo e as chaves usadas pelos recursos de inteligência artificial</p>
         </div>
       </div>
 
       <div className="flex flex-col gap-6">
-        {/* Status atual */}
+        {/* Provedor */}
         <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Bot className="w-4 h-4 text-purple-500" />
+              Provedor de IA
+            </CardTitle>
+            <CardDescription>Por onde passam as chamadas de IA do sistema</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {([
+                { valor: 'ANTHROPIC' as Provedor, titulo: 'Anthropic (direto)', texto: 'Usa o crédito da conta Anthropic. Modelos Claude.' },
+                { valor: 'OPENROUTER' as Provedor, titulo: 'OpenRouter', texto: 'Gateway com vários fornecedores (Claude, GPT, Gemini…).' },
+              ]).map(op => (
+                <button
+                  key={op.valor}
+                  type="button"
+                  onClick={() => setProvedor(op.valor)}
+                  className={`text-left rounded-lg border p-3 transition ${provedor === op.valor ? 'border-purple-500 bg-purple-50 ring-1 ring-purple-500' : 'border-gray-200 hover:border-gray-300'}`}
+                >
+                  <p className="font-medium text-sm text-gray-900">{op.titulo}</p>
+                  <p className="text-xs text-gray-600 mt-1">{op.texto}</p>
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-gray-500">
+              A pesquisa de preços na internet usa sempre o OpenRouter (busca web do Perplexity), qualquer que seja o provedor escolhido.
+            </p>
+          </CardContent>
+        </Card>
+
+        {/* Anthropic */}
+        <Card className={provedor === 'ANTHROPIC' ? '' : 'opacity-70'}>
           <CardHeader className="pb-3">
             <CardTitle className="text-base flex items-center justify-between">
-              Status da Integração
-              <Badge className={configurado ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}>
-                {configurado ? (
-                  <><CheckCircle className="w-3.5 h-3.5 mr-1" />API Key configurada</>
-                ) : (
-                  <><AlertTriangle className="w-3.5 h-3.5 mr-1" />API Key não configurada</>
-                )}
-              </Badge>
+              <span className="flex items-center gap-2"><Key className="w-4 h-4 text-purple-500" />Anthropic</span>
+              {seloChave(anthropicConfigurado)}
             </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-sm text-gray-600">
-              Todos os recursos de IA do Portal DCP usam o <strong>OpenRouter</strong> como gateway, permitindo usar qualquer modelo listado abaixo com uma única API Key.
-            </p>
-            <a
-              href="https://openrouter.ai/keys"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-sm text-purple-600 hover:underline mt-2 inline-block"
-            >
-              → Obter API Key no OpenRouter
-            </a>
-          </CardContent>
-        </Card>
-
-        {/* Seleção de modelo */}
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              <Cpu className="w-4 h-4 text-purple-500" />
-              Modelo de IA
-            </CardTitle>
-            <CardDescription>Escolha o modelo que será usado em todas as funcionalidades de IA</CardDescription>
+            <CardDescription>
+              {anthropicConfigurado
+                ? 'Uma API Key já está configurada. Preencha apenas para trocá-la.'
+                : 'Informe a API Key da Anthropic. Ela será armazenada criptografada.'}
+            </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
-            <Select value={modelo} onValueChange={setModelo}>
-              <SelectTrigger className="h-10">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {MODELOS_DISPONIVEIS.map(m => (
-                  <SelectItem key={m.value} value={m.value}>
-                    {m.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            {modeloAtual && (
-              <div className="bg-purple-50 border border-purple-100 rounded-lg p-3">
-                <p className="text-sm text-purple-700">{modeloAtual.descricao}</p>
-              </div>
-            )}
+            <div className="flex flex-col gap-1.5">
+              <Label>API Key</Label>
+              {campoChave(anthropicKey, setAnthropicKey, mostrarAnthropicKey, setMostrarAnthropicKey, anthropicConfigurado, 'sk-ant-...')}
+              <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer" className="text-xs text-purple-600 hover:underline">
+                → Obter API Key no console da Anthropic
+              </a>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label className="flex items-center gap-1.5"><Cpu className="w-3.5 h-3.5" />Modelo</Label>
+              <Select value={anthropicModelo} onValueChange={setAnthropicModelo}>
+                <SelectTrigger className="h-10">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {!anthropicModeloAtual && <SelectItem value={anthropicModelo}>{anthropicModelo}</SelectItem>}
+                  {MODELOS_ANTHROPIC.map(m => (
+                    <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {anthropicModeloAtual && (
+                <p className="text-xs text-gray-600">{anthropicModeloAtual.descricao}</p>
+              )}
+            </div>
           </CardContent>
         </Card>
 
-        {/* API Key */}
-        <Card>
+        {/* OpenRouter */}
+        <Card className={provedor === 'OPENROUTER' ? '' : 'opacity-70'}>
           <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              <Key className="w-4 h-4 text-purple-500" />
-              API Key OpenRouter
+            <CardTitle className="text-base flex items-center justify-between">
+              <span className="flex items-center gap-2"><Key className="w-4 h-4 text-purple-500" />OpenRouter</span>
+              {seloChave(configurado)}
             </CardTitle>
             <CardDescription>
               {configurado
-                ? 'Uma API Key já está configurada. Preencha abaixo apenas para alterá-la.'
-                : 'Informe sua API Key do OpenRouter. Ela será armazenada criptografada.'}
+                ? 'Uma API Key já está configurada. Preencha apenas para trocá-la.'
+                : 'Informe a API Key do OpenRouter. Ela será armazenada criptografada.'}
             </CardDescription>
           </CardHeader>
-          <CardContent>
-            <div className="relative">
-              <Input
-                type={mostrarKey ? 'text' : 'password'}
-                value={apiKey}
-                onChange={e => setApiKey(e.target.value)}
-                placeholder={configurado ? '••••••••••••••• (deixe em branco para manter)' : 'sk-or-v1-...'}
-                className="pr-10"
-              />
-              <button
-                type="button"
-                onClick={() => setMostrarKey(!mostrarKey)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-              >
-                {mostrarKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
+          <CardContent className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1.5">
+              <Label>API Key</Label>
+              {campoChave(apiKey, setApiKey, mostrarKey, setMostrarKey, configurado, 'sk-or-v1-...')}
+              <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" className="text-xs text-purple-600 hover:underline">
+                → Obter API Key no OpenRouter
+              </a>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label className="flex items-center gap-1.5"><Cpu className="w-3.5 h-3.5" />Modelo</Label>
+              <Select value={modelo} onValueChange={setModelo}>
+                <SelectTrigger className="h-10">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {MODELOS_DISPONIVEIS.map(m => (
+                    <SelectItem key={m.value} value={m.value}>
+                      {m.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {modeloAtual && (
+                <p className="text-xs text-gray-600">{modeloAtual.descricao}</p>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -223,14 +324,20 @@ export default function IaConfigPage() {
           </Alert>
         )}
 
-        {/* Botão salvar */}
-        <Button onClick={salvar} disabled={salvando} className="bg-purple-600 hover:bg-purple-700 w-full h-11">
-          {salvando ? (
-            <span className="animate-pulse">Salvando...</span>
-          ) : (
-            <><Save className="w-4 h-4 mr-2" />Salvar Configurações de IA</>
-          )}
-        </Button>
+        {/* Botões */}
+        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3">
+          <Button onClick={salvar} disabled={salvando} className="bg-purple-600 hover:bg-purple-700 h-11">
+            {salvando ? (
+              <span className="animate-pulse">Salvando...</span>
+            ) : (
+              <><Save className="w-4 h-4 mr-2" />Salvar Configurações de IA</>
+            )}
+          </Button>
+          <Button onClick={testar} disabled={testando || salvando} variant="outline" className="h-11">
+            {testando ? <span className="animate-pulse">Testando...</span> : 'Testar conexão'}
+          </Button>
+        </div>
+        <p className="text-xs text-gray-500 -mt-3">O teste usa a configuração salva: salve antes de testar uma troca.</p>
 
         {/* Funcionalidades que usam IA */}
         <Card>
@@ -240,9 +347,11 @@ export default function IaConfigPage() {
           <CardContent>
             <ul className="text-sm text-gray-600 space-y-2">
               <li className="flex items-center gap-2"><Bot className="w-3.5 h-3.5 text-purple-400" />Importação de contratos via PDF/imagem</li>
+              <li className="flex items-center gap-2"><Bot className="w-3.5 h-3.5 text-purple-400" />Leitura de nota fiscal e medição assistida</li>
               <li className="flex items-center gap-2"><Bot className="w-3.5 h-3.5 text-purple-400" />Assistente de elaboração de ETP, TR, PP</li>
               <li className="flex items-center gap-2"><Bot className="w-3.5 h-3.5 text-purple-400" />Geração e revisão de documentos licitatórios</li>
-              <li className="flex items-center gap-2"><Bot className="w-3.5 h-3.5 text-purple-400" />Chat de suporte especializado em licitações</li>
+              <li className="flex items-center gap-2"><Bot className="w-3.5 h-3.5 text-purple-400" />Chat de suporte e agente de tarefas</li>
+              <li className="flex items-center gap-2"><Bot className="w-3.5 h-3.5 text-purple-400" />Pesquisa de preços na internet (sempre pelo OpenRouter)</li>
             </ul>
           </CardContent>
         </Card>

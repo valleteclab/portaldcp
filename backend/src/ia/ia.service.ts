@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { chamarChatIa, PedidoChat } from './chat-ia.util';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SystemConfigService } from '../system-config/system-config.service';
@@ -229,7 +230,6 @@ Lembre-se: você está ajudando a garantir que o processo licitatório seja lega
 
 @Injectable()
 export class IaService {
-  private readonly apiUrl = 'https://openrouter.ai/api/v1/chat/completions';
   private readonly defaultModel = 'anthropic/claude-3.5-sonnet';
   private readonly logger = new Logger(IaService.name);
 
@@ -238,8 +238,17 @@ export class IaService {
     private systemConfigService: SystemConfigService,
   ) {}
 
+  /** Toda chamada de IA passa por aqui: OpenRouter ou Anthropic, conforme o Admin */
+  private async iaFetch(pedido: PedidoChat, sinal?: AbortSignal): Promise<Response> {
+    return chamarChatIa(await this.systemConfigService.getConfigChatIa(), pedido, { sinal });
+  }
+
   private async getApiKey(): Promise<string> {
     const iaConfig = await this.systemConfigService.getIaConfig();
+    if (iaConfig.provedor === 'ANTHROPIC') {
+      if (iaConfig.anthropicApiKey) return iaConfig.anthropicApiKey;
+      throw new Error('API Key da Anthropic não configurada. Configure em Admin → Configurações de IA.');
+    }
     if (iaConfig.apiKey) return iaConfig.apiKey;
     const key = this.configService.get<string>('OPENROUTER_API_KEY');
     if (!key) throw new Error('API Key de IA não configurada. Configure em Admin → Configurações de IA.');
@@ -251,10 +260,11 @@ export class IaService {
     return iaConfig.modelo || this.defaultModel;
   }
 
-  /** A IA está configurada (chave no Admin ou OPENROUTER_API_KEY)? Sem chave, nada é pedido a ela. */
+  /** A IA está configurada (chave do provedor escolhido no Admin)? Sem chave, nada é pedido a ela. */
   async configurada(): Promise<boolean> {
     try {
       const iaConfig = await this.systemConfigService.getIaConfig();
+      if (iaConfig.provedor === 'ANTHROPIC') return !!iaConfig.anthropicApiKey;
       return !!iaConfig.apiKey || !!this.configService.get<string>('OPENROUTER_API_KEY');
     } catch {
       return false;
@@ -269,15 +279,7 @@ export class IaService {
   async gerarRascunhoJson(systemPrompt: string, userPrompt: string, opcoes: { maxTokens?: number } = {}): Promise<{ texto: string; modelo: string }> {
     const apiKey = await this.getApiKey();
     const model = await this.getModel();
-    const response = await fetch(this.apiUrl, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': 'https://portaldcp.com.br',
-        'X-Title': 'Portal DCP',
-      },
-      body: JSON.stringify({
+    const response = await this.iaFetch({
         model,
         messages: [
           { role: 'system', content: systemPrompt },
@@ -285,9 +287,7 @@ export class IaService {
         ],
         temperature: 0.3,
         max_tokens: opcoes.maxTokens ?? 4000,
-      }),
-      signal: AbortSignal.timeout(120_000),
-    });
+      }, AbortSignal.timeout(120_000));
     if (!response.ok) {
       const erro = await response.text().catch(() => '');
       this.logger.error(`[gerarRascunhoJson] Erro OpenRouter: ${response.status} — ${erro.slice(0, 300)}`);
@@ -408,15 +408,7 @@ REGRAS ABSOLUTAS:
 
     try {
       console.log('Chamando OpenRouter com modelo:', model);
-      const response = await fetch(this.apiUrl, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-          'HTTP-Referer': 'https://licitafacil.com.br',
-          'X-Title': 'LicitaFácil',
-        },
-        body: JSON.stringify({
+      const response = await this.iaFetch({
           model,
           messages: [
             { role: 'system', content: promptGeracao },
@@ -424,8 +416,7 @@ REGRAS ABSOLUTAS:
           ],
           temperature: 0.4,
           max_tokens: 6000,
-        }),
-      });
+        });
 
       if (!response.ok) {
         const error = await response.text();
@@ -460,22 +451,12 @@ REGRAS ABSOLUTAS:
       messages.push({ role: 'user', content: [{ type: 'text', text: ultimaMensagem, cache_control: { type: 'ephemeral' } }] });
     }
 
-    const response = await fetch(this.apiUrl, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': 'https://portaldcp.com.br',
-        'X-Title': 'Portal DCP',
-        'anthropic-beta': 'prompt-caching-1',
-      },
-      body: JSON.stringify({
+    const response = await this.iaFetch({
         model,
         messages,
         temperature: 0.7,
         max_tokens: 2000,
-      }),
-    });
+      });
 
     if (!response.ok) {
       throw new Error(`Erro na API de IA: ${response.status}`);
@@ -580,16 +561,7 @@ Formato:
       const { mensagem, ...contexto } = input;
       const contextoCacheavel = JSON.stringify(contexto);
 
-      const response = await fetch(this.apiUrl, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-          'HTTP-Referer': 'https://portaldcp.com.br',
-          'X-Title': 'Portal DCP',
-          'anthropic-beta': 'prompt-caching-1',
-        },
-        body: JSON.stringify({
+      const response = await this.iaFetch({
           model,
           messages: [
             { role: 'system', content: [{ type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral' } }] },
@@ -600,8 +572,7 @@ Formato:
           tool_choice: { type: 'function', function: { name: 'planejar_acoes' } },
           temperature: 0.2,
           max_tokens: 2000,
-        }),
-      });
+        });
 
       if (!response.ok) {
         throw new Error(`Erro na API de IA: ${response.status}`);
@@ -649,15 +620,7 @@ Formato:
       : SYSTEM_PROMPT;
 
     try {
-      const response = await fetch(this.apiUrl, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-          'HTTP-Referer': 'https://licitafacil.com.br',
-          'X-Title': 'LicitaFácil',
-        },
-        body: JSON.stringify({
+      const response = await this.iaFetch({
           model,
           messages: [
             { role: 'system', content: systemPrompt },
@@ -665,8 +628,7 @@ Formato:
           ],
           temperature: 0.7,
           max_tokens: 4000,
-        }),
-      });
+        });
 
       if (!response.ok) {
         const error = await response.text();
@@ -704,23 +666,14 @@ ${conteudoAtual}
 Gere a versão revisada e melhorada:`;
 
     try {
-      const response = await fetch(this.apiUrl, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-          'HTTP-Referer': 'https://licitafacil.com.br',
-          'X-Title': 'LicitaFácil',
-        },
-        body: JSON.stringify({
+      const response = await this.iaFetch({
           model,
           messages: [
             { role: 'user', content: promptRevisao },
           ],
           temperature: 0.5,
           max_tokens: 4000,
-        }),
-      });
+        });
 
       if (!response.ok) {
         throw new Error(`Erro na API: ${response.status}`);
@@ -740,6 +693,7 @@ Gere a versão revisada e melhorada:`;
    */
   private async lerArquivoPelaAnthropic(
     apiKey: string,
+    model: string,
     instrucoes: string,
     arquivoBase64?: string,
     mimeType?: string,
@@ -747,7 +701,6 @@ Gere a versão revisada e melhorada:`;
     maxTokens = 4000,
   ): Promise<string> {
     const client = new Anthropic({ apiKey });
-    const model = this.configService.get<string>('ANTHROPIC_MODELO') || 'claude-haiku-5-5';
     // O Haiku não tem o reencaminhamento automático de recusa; nos demais modelos ele fica ligado
     const comFallback = !model.startsWith('claude-haiku');
     const content: Anthropic.Beta.BetaContentBlockParam[] = [];
@@ -797,10 +750,14 @@ Gere a versão revisada e melhorada:`;
     textoExtraido?: string,
     maxTokens = 4000,
   ): Promise<string> {
-    // Leitura de arquivo pela Anthropic direta, quando a chave dela está configurada
-    // (ANTHROPIC_API_KEY); senão segue pelo OpenRouter, como o resto do sistema.
-    const chaveAnthropic = this.configService.get<string>('ANTHROPIC_API_KEY');
-    if (chaveAnthropic) return this.lerArquivoPelaAnthropic(chaveAnthropic, systemPrompt, imagemBase64, mimeType, textoExtraido, maxTokens);
+    // Leitura de arquivo pela Anthropic direta: quando ela é o provedor escolhido no
+    // Admin, ou (como antes) quando existe ANTHROPIC_API_KEY no servidor.
+    const cfgIa = await this.systemConfigService.getConfigChatIa();
+    const chaveAnthropic =
+      cfgIa.provedor === 'ANTHROPIC' ? cfgIa.anthropicApiKey : this.configService.get<string>('ANTHROPIC_API_KEY');
+    if (chaveAnthropic) {
+      return this.lerArquivoPelaAnthropic(chaveAnthropic, cfgIa.anthropicModelo, systemPrompt, imagemBase64, mimeType, textoExtraido, maxTokens);
+    }
 
     const apiKey = await this.getApiKey();
     const model = await this.getModel();
@@ -834,23 +791,14 @@ Gere a versão revisada e melhorada:`;
     }
 
     try {
-      const response = await fetch(this.apiUrl, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-          'HTTP-Referer': 'https://portaldcp.com.br',
-          'X-Title': 'Portal DCP',
-        },
-        body: JSON.stringify({
+      const response = await this.iaFetch({
           model,
           messages: [
             { role: 'user', content: userContent },
           ],
           temperature: 0.2,
           max_tokens: maxTokens,
-        }),
-      });
+        });
 
       if (!response.ok) {
         const error = await response.text();
@@ -1164,21 +1112,12 @@ Gere a versão revisada e melhorada:`;
       })),
     ];
 
-    const response = await fetch(this.apiUrl, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': 'https://portaldcp.com.br',
-        'X-Title': 'Portal DCP',
-      },
-      body: JSON.stringify({
+    const response = await this.iaFetch({
         model,
         messages: [{ role: 'user', content: userContent }],
         temperature: 0.2,
         max_tokens: 4000,
-      }),
-    });
+      });
 
     if (!response.ok) {
       const error = await response.text();
@@ -1360,21 +1299,12 @@ INSTRUÇÕES:
 
       this.logger.log(`[analisarContrato] Enviando ${messages.length} mensagens para API`);
 
-      const response = await fetch(this.apiUrl, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-          'HTTP-Referer': 'https://portaldcp.com.br',
-          'X-Title': 'Portal DCP',
-        },
-        body: JSON.stringify({
+      const response = await this.iaFetch({
           model,
           messages,
           temperature: 0.2,
           max_tokens: 4000,
-        }),
-      });
+        });
 
       if (!response.ok) {
         const errorText = await response.text();
@@ -1439,15 +1369,7 @@ INSTRUÇÕES:
     const apiKey = await this.getApiKey();
     const model = await this.getModel();
 
-    const response = await fetch(this.apiUrl, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': 'https://portaldcp.com.br',
-        'X-Title': 'Portal DCP',
-      },
-      body: JSON.stringify({
+    const response = await this.iaFetch({
         model,
         messages: [
           { role: 'system', content: systemPrompt },
@@ -1455,8 +1377,7 @@ INSTRUÇÕES:
         ],
         temperature: 0.3,
         max_tokens: 4000,
-      }),
-    });
+      });
 
     if (!response.ok) {
       const error = await response.text();
