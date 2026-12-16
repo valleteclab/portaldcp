@@ -2,6 +2,7 @@ import { Controller, Get, Put, Post, Body, Param, Req, ForbiddenException, HttpE
 import { SystemConfigService } from './system-config.service';
 import { SystemConfig } from './entities/system-config.entity';
 import { AdminGuard, PermiteOrgao } from '../auth/admin.guard';
+import { chamarChatIa } from '../ia/chat-ia.util';
 import { JwtPayload, UserType } from '../auth/auth.service';
 
 /**
@@ -93,19 +94,56 @@ export class SystemConfigController {
   async getIaConfig() {
     try {
       const config = await this.systemConfigService.getIaConfig();
-      return { modelo: config.modelo, configurado: config.configurado };
+      return {
+        provedor: config.provedor,
+        modelo: config.modelo,
+        configurado: config.configurado,
+        anthropic_modelo: config.anthropicModelo,
+        anthropic_configurado: config.anthropicConfigurado,
+      };
     } catch (error: any) {
       throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
     }
   }
 
   @Put('ia')
-  async setIaConfig(@Body() body: { modelo?: string; api_key?: string }) {
+  async setIaConfig(
+    @Body() body: { modelo?: string; api_key?: string; provedor?: string; anthropic_modelo?: string; anthropic_api_key?: string },
+  ) {
     try {
       await this.systemConfigService.setIaConfig(body);
       return { success: true, message: 'Configuração de IA atualizada com sucesso!' };
     } catch (error: any) {
       throw new HttpException(error.message, HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  /** Manda uma pergunta curta pelo provedor configurado: confere chave e modelo */
+  @Post('ia/testar')
+  async testarIa() {
+    const cfg = await this.systemConfigService.getConfigChatIa();
+    const { modelo } = await this.systemConfigService.getIaConfig();
+    const inicio = Date.now();
+    try {
+      const resposta = await chamarChatIa(
+        cfg,
+        { model: modelo, messages: [{ role: 'user', content: 'Responda apenas: OK' }], max_tokens: 20 },
+        { sinal: AbortSignal.timeout(60_000) },
+      );
+      if (!resposta.ok) {
+        const erro = await resposta.text().catch(() => '');
+        return { ok: false, provedor: cfg.provedor, mensagem: `Erro ${resposta.status}: ${erro.slice(0, 300)}` };
+      }
+      const data: any = await resposta.json();
+      return {
+        ok: true,
+        provedor: cfg.provedor,
+        modelo: data.model,
+        resposta: String(data.choices?.[0]?.message?.content ?? '').slice(0, 100),
+        tempo_ms: Date.now() - inicio,
+      };
+    } catch (error: any) {
+      return { ok: false, provedor: cfg.provedor, mensagem: error.message };
     }
   }
 

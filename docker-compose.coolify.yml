@@ -45,6 +45,9 @@ services:
       NODE_ENV: production
       PORT: 3001
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      # Chave/modelo da Anthropic: alternativa ao Admin -> Configuracoes de IA
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODELO: ${ANTHROPIC_MODELO:-}
       FONTE_PRECOS_BASE_URL: ${FONTE_PRECOS_BASE_URL:-}
       FONTE_PRECOS_EMAIL: ${FONTE_PRECOS_EMAIL:-}
       FONTE_PRECOS_PASSWORD: ${FONTE_PRECOS_PASSWORD:-}
