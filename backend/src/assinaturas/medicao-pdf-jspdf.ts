@@ -18,11 +18,11 @@ import { textoPeriodoBoletim } from '../contratos/competencia-boletim.util';
 
 // ---- Helpers (idênticos ao frontend) ----
 
-/** Corta em 2 casas sem arredondar. +1e-9 neutraliza ruído IEEE 754 de floats já truncados. */
+/** Corta em 2 casas sem arredondar. +1e-6 centavo neutraliza ruído IEEE 754 (ex.: 1115.8499999999995). */
 function truncarMoedaReais2Casas(v: number): number {
   const x = Number(v);
   if (!Number.isFinite(x)) return 0;
-  return (x < 0 ? -1 : 1) * Math.floor(Math.abs(x) * 100 + 1e-9) / 100;
+  return (x < 0 ? -1 : 1) * Math.floor(Math.abs(x) * 100 + 1e-6) / 100;
 }
 
 function produtoQuantidadeValorUnitarioCentavos(quantidade: number, valorUnitario: number): number {
@@ -723,6 +723,9 @@ export async function gerarBoletimMedicaoPdf(
       : 'Vl./freq.';
     const fmtNExecIc = (ic: any) =>
       ic.numero_execucoes != null && ic.numero_execucoes !== undefined ? String(ic.numero_execucoes) : '—';
+    // Item por verba (R$ 1,00 por unidade, ex.: peças): quantidade e valor
+    // unitário não dizem nada — o boletim mostra só o valor total
+    const ehVerbaIc = (ic: any) => Math.round(Number(ic.valor_unitario) * 100) === 100;
     const vlFreqIc = (ic: any) => {
       const vpf = Number(ic.valor_por_frequencia);
       if (Number.isFinite(vpf) && vpf > 0) return fmtAr(vpf);
@@ -756,8 +759,8 @@ export async function gerarBoletimMedicaoPdf(
           ...(exibirColunasFrequencia
             ? [{ content: ic.frequencia_exibicao ?? '—', styles: { halign: 'center' as const, fontSize: 5.5 } }]
             : []),
-          { content: Number(ic.quantidade).toLocaleString('pt-BR', { maximumFractionDigits: 4 }), styles: { halign: 'right' as const } },
-          { content: fmtAr(ic.valor_unitario), styles: { halign: 'right' as const } },
+          { content: ehVerbaIc(ic) ? '-' : Number(ic.quantidade).toLocaleString('pt-BR', { maximumFractionDigits: 4 }), styles: { halign: 'right' as const } },
+          { content: ehVerbaIc(ic) ? '-' : fmtAr(ic.valor_unitario), styles: { halign: 'right' as const } },
           ...(exibirColunasFrequencia
             ? [{ content: fmtNExecIc(ic), styles: { halign: 'right' as const } }]
             : []),
