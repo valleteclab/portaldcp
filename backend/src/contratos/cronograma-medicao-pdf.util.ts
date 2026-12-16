@@ -67,15 +67,14 @@ export function centavosParaReaisTrunc2(centavos: number): number {
 
 /**
  * Corta valor em reais em 2 casas sem arredondar.
- * Usa +1e-9 para neutralizar o ruído IEEE 754 de floats já truncados
- * (ex.: 19310.14 é armazenado como 19310.13999... → sem epsilon o floor daria 19310.13).
+ * Soma um milionésimo de centavo antes do floor para neutralizar o ruído IEEE 754
+ * de valores já em centavos exatos (ex.: 19310.14 vira 19310.13999...; 4463,40 −
+ * 3347,55 dá 1115.8499999999995 — sem a folga o floor tirava 1 centavo).
  */
 export function truncarMoedaReais2Casas(v: number): number {
   const x = Number(v);
   if (!Number.isFinite(x)) return 0;
-  const valorEmCentavos = Math.abs(x) * 100;
-  const toleranciaFloat = Number.EPSILON * valorEmCentavos * 2;
-  return (x < 0 ? -1 : 1) * Math.floor(valorEmCentavos + toleranciaFloat) / 100;
+  return (x < 0 ? -1 : 1) * Math.floor(Math.abs(x) * 100 + 1e-6) / 100;
 }
 
 export function valorPorFrequenciaItemCronograma(ic: Pick<ItemCronograma, 'quantidade' | 'valor_unitario' | 'valor_mensal' | 'unidade_medida'>): number {
