@@ -883,9 +883,15 @@ export function gerarPdfMedicao(dados: DadosMedicaoPdf): Blob {
       totalAExecCent += cAExec
 
       const un = item.unidade || 'UNIDADE'
-      const fiscalNo = porQuantidade ? fmtQuantidadeExecucaoFiscal(item.quantidade_no_periodo, un) : txtFiscalNoPeriodo
-      const fiscalAte = porQuantidade ? fmtQuantidadeExecucaoFiscal(item.quantidade_ate_periodo ?? (item.quantidade_acumulada_aprovada + item.quantidade_no_periodo), un) : txtFiscalAtePeriodo
-      const fiscalExec = porQuantidade ? fmtQuantidadeExecucaoFiscal(item.quantidade_a_executar ?? Math.max(0, item.quantidade_total_contrato - (item.quantidade_ate_periodo ?? item.quantidade_acumulada_aprovada + item.quantidade_no_periodo)), un) : txtFiscalAExecutar
+      // Item por verba (R$ 1,00 por unidade, ex.: peças): a quantidade é o próprio
+      // valor em reais — sai só o número, sem "peca"
+      const qtdFiscal = (v: number) =>
+        Math.round(vu * 100) === 100
+          ? Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+          : fmtQuantidadeExecucaoFiscal(v, un)
+      const fiscalNo = porQuantidade ? qtdFiscal(item.quantidade_no_periodo) : txtFiscalNoPeriodo
+      const fiscalAte = porQuantidade ? qtdFiscal(item.quantidade_ate_periodo ?? (item.quantidade_acumulada_aprovada + item.quantidade_no_periodo)) : txtFiscalAtePeriodo
+      const fiscalExec = porQuantidade ? qtdFiscal(item.quantidade_a_executar ?? Math.max(0, item.quantidade_total_contrato - (item.quantidade_ate_periodo ?? item.quantidade_acumulada_aprovada + item.quantidade_no_periodo))) : txtFiscalAExecutar
 
       // Item recorrente (unidades/mês × meses): cada coluna fiscal com meses em cima e unidades embaixo
       const rec = item.recorrente?.texto_colunas
