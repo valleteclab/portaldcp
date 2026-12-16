@@ -170,11 +170,11 @@ function fmt(v: number): string {
   }).format(truncado)
 }
 
-/** Corta em 2 casas sem arredondar. +1e-9 neutraliza ruído IEEE 754 de floats já truncados. */
+/** Corta em 2 casas sem arredondar. +1e-6 centavo neutraliza ruído IEEE 754 (ex.: 1115.8499999999995). */
 function truncarMoedaReais2Casas(v: number): number {
   const x = Number(v)
   if (!Number.isFinite(x)) return 0
-  return (x < 0 ? -1 : 1) * Math.floor(Math.abs(x) * 100 + 1e-9) / 100
+  return (x < 0 ? -1 : 1) * Math.floor(Math.abs(x) * 100 + 1e-6) / 100
 }
 
 /** q×vu com até 2 casas cada → trunc em 2 casas reais (ex.: 2831,40×6,94 → 19.649,91). */
@@ -745,8 +745,9 @@ export function gerarPdfMedicao(dados: DadosMedicaoPdf): Blob {
           ...(exibirColunasFrequencia
             ? [{ content: ic.frequencia_exibicao ?? '—', styles: { halign: 'center' as const, fontSize: 5.5 } }]
             : []),
-          { content: ic.quantidade.toLocaleString('pt-BR', { maximumFractionDigits: 4 }), styles: { halign: 'right' as const } },
-          { content: fmt(ic.valor_unitario), styles: { halign: 'right' as const } },
+          // Item por verba (R$ 1,00 por unidade, ex.: peças): só o valor total
+          { content: Math.round(Number(ic.valor_unitario) * 100) === 100 ? '-' : ic.quantidade.toLocaleString('pt-BR', { maximumFractionDigits: 4 }), styles: { halign: 'right' as const } },
+          { content: Math.round(Number(ic.valor_unitario) * 100) === 100 ? '-' : fmt(ic.valor_unitario), styles: { halign: 'right' as const } },
           ...(exibirColunasFrequencia
             ? [{ content: fmtNExec(ic), styles: { halign: 'right' as const } }]
             : []),
