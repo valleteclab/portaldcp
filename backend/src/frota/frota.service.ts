@@ -533,6 +533,26 @@ export class FrotaService {
   }
 
   /** Contratos que um posto atende: todos os vigentes do mesmo CNPJ do contrato do acesso dele. */
+  /**
+   * Endereço (slug) do portal do posto que atende o contrato da requisição —
+   * a página pública do QR Code usa para levar o frentista ao login certo.
+   * Primeiro o acesso do próprio contrato; senão o de outro contrato do mesmo CNPJ.
+   */
+  async slugDoPostoDoContrato(orgaoId: string, contratoId: string | null): Promise<string | null> {
+    if (!contratoId) return null;
+    const [l]: Array<{ url_slug: string }> = await this.dataSource.query(
+      `SELECT c.url_slug FROM frota_credenciais c
+         JOIN frota_contratos_abastecimento f ON f.id = c.contrato_id AND f.orgao_id = c.orgao_id
+         JOIN frota_contratos_abastecimento x ON x.id::text = $2 AND x.orgao_id::text = $1
+        WHERE c.orgao_id::text = $1 AND c.tipo::text = 'POSTO' AND c.ativo AND c.url_slug IS NOT NULL
+          AND (f.id = x.id OR (regexp_replace(COALESCE(x.fornecedor_cnpj, ''), '\\D', '', 'g') <> ''
+               AND regexp_replace(COALESCE(f.fornecedor_cnpj, ''), '\\D', '', 'g') = regexp_replace(COALESCE(x.fornecedor_cnpj, ''), '\\D', '', 'g')))
+        ORDER BY (f.id = x.id) DESC, c.created_at LIMIT 1`,
+      [orgaoId, contratoId],
+    ).catch(() => []);
+    return l?.url_slug ?? null;
+  }
+
   async contratosDoPosto(orgaoId: string, contratoIdDoAcesso: string | null): Promise<string[] | null> {
     if (!contratoIdDoAcesso) return null;
     const linhas: Array<{ id: string }> = await this.dataSource.query(

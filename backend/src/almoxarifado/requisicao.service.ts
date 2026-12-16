@@ -1,4 +1,4 @@
-import { conferirSecretariaNoContrato, secretariaDoPedido } from './secretaria-requisicao';
+import { conferirSecretariaNoContrato, secretariaDoPedido, situacaoSecretariaNoContrato } from './secretaria-requisicao';
 import { Injectable, NotFoundException, BadRequestException, Logger, ForbiddenException, Inject, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, In } from 'typeorm';
@@ -3173,6 +3173,11 @@ ${ordem.usuario_autorizador_nome || 'Gestão de Contratos'}</p>`,
   // ============================================================================
   // ESTATÍSTICAS
   // ============================================================================
+
+  /** Secretaria do pedido neste contrato, conferida antes de salvar (a tela avisa cedo). */
+  situacaoSecretaria(orgaoId: string, p: { contratoId: string; unidadeIdInformada?: string | null; codigoSetor?: string | null; setorNome?: string | null; usuarioId?: string | null }) {
+    return situacaoSecretariaNoContrato(this.requisicaoRepository.manager, { orgaoId, ...p });
+  }
 
   async getEstatisticas(orgaoId: string): Promise<{
     total: number;

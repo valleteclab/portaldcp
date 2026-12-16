@@ -480,7 +480,7 @@ export default function VereadorSlugPage() {
                 {exibir.token_acesso && origin && (
                   <div className="flex-shrink-0">
                     <QrCodeImg
-                      value={`${origin}/frota/req/${exibir.token_acesso}`}
+                      value={`${origin}/frota/req/${exibir.token_acesso}?posto=1`}
                       size={112}
                       alt="QR Code para o posto"
                       className="w-24 h-24 sm:w-28 sm:h-28 rounded-lg border-2 border-slate-200 bg-white"

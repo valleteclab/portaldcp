@@ -231,6 +231,23 @@ export default function PostoPage() {
     }
   }
 
+  // Token da requisição lida pelo QR Code, para o aviso na tela de entrada
+  const [reqDoQr, setReqDoQr] = useState<string | null>(null)
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get('req')
+    if (t && /^[a-fA-F0-9]{64}$/.test(t)) setReqDoQr(t)
+  }, [])
+
+  // Chegou pelo QR Code da requisição (?req=token): depois de entrar, já abre a requisição
+  useEffect(() => {
+    if (tela !== 'painel' || typeof window === 'undefined') return
+    const tokenQr = new URLSearchParams(window.location.search).get('req')
+    if (!tokenQr || !/^[a-fA-F0-9]{64}$/.test(tokenQr)) return
+    window.history.replaceState(null, '', window.location.pathname)
+    setTab('registrar')
+    buscarPorToken(tokenQr)
+  }, [tela, buscarPorToken])
+
   const handleQrScan = useCallback((tokenQr: string) => {
     setMostrandoScanner(false)
     buscarPorToken(tokenQr)
@@ -330,6 +347,12 @@ export default function PostoPage() {
               <p className="text-slate-300 mt-1 text-sm font-medium">{postoInfo.orgao_nome}</p>
             )}
           </div>
+          {reqDoQr && (
+            <div className="bg-slate-800 border border-orange-400/40 rounded-2xl p-4 text-sm text-slate-200 space-y-2">
+              <p>Você leu o QR Code de uma requisição. Entre com a senha do posto para conferir se ela é verdadeira e registrar o abastecimento.</p>
+              <a href={`/frota/req/${reqDoQr}`} className="inline-block text-orange-300 underline">Não sou do posto: só ver a requisição</a>
+            </div>
+          )}
           <form onSubmit={handleLogin} className="bg-slate-800 rounded-2xl p-6 space-y-4">
             <div>
               <label className="block text-slate-300 text-sm mb-1.5">Senha de acesso</label>

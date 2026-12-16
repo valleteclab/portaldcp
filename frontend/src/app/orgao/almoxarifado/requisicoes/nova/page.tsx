@@ -524,6 +524,10 @@ function NovaRequisicaoForm() {
   // Etapa 3: Dados da Requisição
   const [tipo, setTipo] = useState('MATERIAL');
   const [setorSolicitante, setSetorSolicitante] = useState('');
+  // Secretaria do pedido neste contrato (conferida antes de salvar)
+  const [situacaoSecretaria, setSituacaoSecretaria] = useState<{ exige: boolean; contrato: string | null; secretaria: { id: string; nome: string } | null; pode_escolher: boolean; secretarias: Array<{ id: string; nome: string }>; problema: string | null; mensagem: string | null } | null>(null);
+  // Escolhida por quem pode pedir por qualquer secretaria; vazio = a do setor
+  const [secretariaEscolhida, setSecretariaEscolhida] = useState('');
   const [codigoSetor, setCodigoSetor] = useState('');
   const [localEntrega, setLocalEntrega] = useState('');
   const [justificativa, setJustificativa] = useState('');
@@ -645,6 +649,71 @@ function NovaRequisicaoForm() {
     }
   }, [restosAPagarComSaldo.length]);
 
+  // Contrato controlado por secretaria: confere já na escolha do contrato e do setor
+  const contratoIdSecretaria = contratoSelecionado?.id;
+  useEffect(() => {
+    if (!contratoIdSecretaria) { setSituacaoSecretaria(null); return; }
+    let vivo = true;
+    const t = setTimeout(() => {
+      const q = new URLSearchParams({ contrato_id: contratoIdSecretaria });
+      if (codigoSetor) q.set('codigo_setor', codigoSetor);
+      if (setorSolicitante) q.set('setor', setorSolicitante);
+      if (secretariaEscolhida) q.set('unidade_id', secretariaEscolhida);
+      authFetch(`${API_URL}/api/almoxarifado/requisicoes/secretaria-do-pedido?${q}`)
+        .then(async (r) => { if (vivo) setSituacaoSecretaria(r.ok ? await r.json() : null); })
+        .catch(() => { if (vivo) setSituacaoSecretaria(null); });
+    }, 300);
+    return () => { vivo = false; clearTimeout(t); };
+  }, [contratoIdSecretaria, codigoSetor, setorSolicitante, secretariaEscolhida]);
+
+  // Trocou de contrato: a escolha anterior pode não valer para o novo
+  const contratoAnteriorSecretaria = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (contratoAnteriorSecretaria.current && contratoAnteriorSecretaria.current !== contratoIdSecretaria) setSecretariaEscolhida('');
+    contratoAnteriorSecretaria.current = contratoIdSecretaria;
+  }, [contratoIdSecretaria]);
+
+  // Sem setor escolhido ainda, a falta de secretaria é só um lembrete; com setor, impede de seguir
+  const secretariaImpede = !!situacaoSecretaria?.problema && (situacaoSecretaria.problema !== 'SEM_SECRETARIA' || !!setorSolicitante.trim());
+
+  const renderAvisoSecretaria = () => {
+    const sit = situacaoSecretaria;
+    if (!sit?.exige) return null;
+    const escolher = sit.pode_escolher && sit.secretarias.length > 0;
+    return (
+      <div className="space-y-3">
+        {sit.problema && (
+          <div className={`flex items-start gap-2 rounded-md border p-3 text-sm ${secretariaImpede ? 'border-red-200 bg-red-50 text-red-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{sit.mensagem}</span>
+          </div>
+        )}
+        {escolher ? (
+          <div>
+            <Label>Secretaria do pedido *</Label>
+            <Select value={secretariaEscolhida || sit.secretaria?.id || ''} onValueChange={setSecretariaEscolhida}>
+              <SelectTrigger className="w-full">
+                <SelectValue placeholder="Selecione a secretaria" />
+              </SelectTrigger>
+              <SelectContent>
+                {sit.secretarias.map((u) => (
+                  <SelectItem key={u.id} value={u.id}>{u.nome}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="mt-1 text-xs text-gray-500">O contrato {sit.contrato} é controlado por secretaria: o pedido desconta do saldo da secretaria escolhida.</p>
+          </div>
+        ) : (
+          !sit.problema && (
+            <p className="text-sm text-gray-600">
+              Este pedido será da secretaria <strong>{sit.secretaria?.nome}</strong>.
+            </p>
+          )
+        )}
+      </div>
+    );
+  };
+
   const handleSetorChange = (value: string) => {
     setSetorId(value);
     if (value === 'OUTRO') {
@@ -664,6 +733,7 @@ function NovaRequisicaoForm() {
 
   const renderSetorFields = () => (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {situacaoSecretaria?.exige && <div className="md:col-span-2">{renderAvisoSecretaria()}</div>}
       {setores.length > 0 ? (
         <>
           <div className="md:col-span-2">
@@ -945,6 +1015,7 @@ function NovaRequisicaoForm() {
         setTipo('ORDEM_SERVICO');
         setSetorSolicitante(req.setor_solicitante || '');
         setCodigoSetor(req.codigo_setor || '');
+        setSecretariaEscolhida(req.unidade_id || '');
         setLocalEntrega(req.local_entrega || '');
         setJustificativa(req.justificativa || '');
         setPrioridade(req.prioridade || 'NORMAL');
@@ -1679,6 +1750,7 @@ function NovaRequisicaoForm() {
           break;
         case 1:
           if (!setorSolicitante.trim()) return 'Informe o setor solicitante';
+          if (secretariaImpede) return situacaoSecretaria?.mensagem || 'Escolha um setor ligado a uma secretaria';
           if (!justificativa.trim()) return 'Informe a justificativa';
           if (usarItensCronograma) {
             if (!modoOS) return 'Selecione o tipo de ordem (Global ou Parcial)';
@@ -1716,6 +1788,7 @@ function NovaRequisicaoForm() {
           break;
         case 2:
           if (!setorSolicitante.trim()) return 'Informe o setor solicitante';
+          if (secretariaImpede) return situacaoSecretaria?.mensagem || 'Escolha um setor ligado a uma secretaria';
           if (!justificativa.trim()) return 'Informe a justificativa';
           break;
       }
@@ -1761,7 +1834,7 @@ function NovaRequisicaoForm() {
       }
 
       // Verificar se saldo dos empenhos selecionados cobre o valor da requisição
-      if (empenhosSelecionados.size > 0) {
+      if (empenhosSelecionados.size > 0 && empenhosCompostos.length > 0) {
         const valorRequisicao = calcularValorTotalRequisicao();
         const saldoEmpenhos = empenhosCompostos
           .filter(c => empenhosSelecionados.has(c.numero_empenho || c.empenho?.numero_liquidacao || ''))
@@ -1787,6 +1860,7 @@ function NovaRequisicaoForm() {
         tipo,
         setor_solicitante: setorSolicitante,
         codigo_setor: codigoSetor || undefined,
+        unidade_id: (situacaoSecretaria?.exige && secretariaEscolhida) || undefined,
         local_entrega: localEntrega || undefined,
         justificativa,
         prioridade,
@@ -3955,10 +4029,10 @@ function NovaRequisicaoForm() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <AlertTriangle className="h-5 w-5 text-amber-500" />
-              Atenção — Empenho(s)
+              Conferência com o Portal da Transparência
             </DialogTitle>
             <DialogDescription>
-              Verifique os alertas abaixo antes de prosseguir:
+              É só um aviso, o pedido não está bloqueado. O sistema consultou os empenhos publicados pelo órgão e encontrou o seguinte:
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2 py-2">
@@ -3969,7 +4043,7 @@ function NovaRequisicaoForm() {
               </div>
             ))}
             <p className="text-xs text-gray-500 mt-2">
-              A requisição pode ser criada mesmo sem empenho vinculado, mas isso pode impactar a liquidação futura.
+              Você pode prosseguir normalmente: o pedido é criado sem empenho vinculado, e o vínculo pode ser feito depois. Para informar o número agora, clique em Voltar.
             </p>
           </div>
           <DialogFooter className="gap-2">

@@ -12,6 +12,7 @@ interface RequisicaoPublica {
   id: string
   codigo: string
   codigo_posto?: string
+  posto_slug?: string | null
   solicitante_nome: string
   solicitante_cargo: string
   veiculo_placa: string
@@ -111,6 +112,11 @@ export default function ReqTokenPage() {
           return
         }
         const data = await res.json()
+        // Veio do QR Code (?posto=1): vai direto ao portal do posto do contrato, que confere e registra
+        if (data.posto_slug && data.status === 'AUTORIZADO' && new URLSearchParams(window.location.search).get('posto') === '1') {
+          window.location.replace(`/frota/posto/${data.posto_slug}?req=${token}`)
+          return
+        }
         setRequisicao(data)
         setQtdAbastecida(parseFloat(data.quantidade_autorizada) > 0 ? String(parseFloat(data.quantidade_autorizada)) : '')
       } catch (e) {
@@ -233,6 +239,14 @@ export default function ReqTokenPage() {
           >
             🖨️ Imprimir / Salvar PDF
           </button>
+          {isAutorizado && !postoToken && requisicao.posto_slug && (
+            <a
+              href={`/frota/posto/${requisicao.posto_slug}?req=${token}`}
+              style={{ padding: '0.5rem 1.25rem', background: '#22c55e', borderRadius: '8px', color: '#fff', fontSize: '0.875rem', fontWeight: 600, textDecoration: 'none' }}
+            >
+              ⛽ Sou do posto: registrar abastecimento
+            </a>
+          )}
           {isAutorizado && postoToken && !mostrandoFormConfirmacao && (
             <button
               onClick={() => setMostrandoFormConfirmacao(true)}
@@ -346,7 +360,7 @@ export default function ReqTokenPage() {
             {isAutorizado && origin && (
               <>
                 <QrCodeImg
-                  value={`${origin}/frota/req/${token}`}
+                  value={`${origin}/frota/req/${token}?posto=1`}
                   size={200}
                   alt="QR Code de verificação"
                   style={{ width: 200, height: 200, maxWidth: '100%', border: '3px solid #e2e8f0', borderRadius: '12px', background: '#fff' }}
